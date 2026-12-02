@@ -152,7 +152,14 @@ function qrOk(p, hs, ctx) {
   const g = qrGroup(p, hs, ctx.tq);
   if (!inRect(ctx.poly, g.sqX, g.sqY, 2 * hs, 2 * hs)) return false;
   if (ctx.tq && !inRect(ctx.poly, g.capX, g.capY, ctx.tq.w, ctx.tq.h)) return false;
-  return g.top <= ctx.limitTop + 1e-9;
+  if (g.top > ctx.limitTop + 1e-9) return false;
+  if (ctx.obstacle) {
+    const b = ctx.obstacle, gp = p.textGap;
+    const x0 = Math.min(g.sqX - hs, ctx.tq ? g.capX - ctx.tq.w / 2 : Infinity), x1 = Math.max(g.sqX + hs, ctx.tq ? g.capX + ctx.tq.w / 2 : -Infinity);
+    const y0 = ctx.tq ? g.capY - ctx.tq.h / 2 : g.sqY - hs, y1 = g.sqY + hs;
+    if (x0 < b.x1 + gp && x1 > b.x0 - gp && y0 < b.y1 + gp && y1 > b.y0 - gp) return false;
+  }
+  return true;
 }
 
 /** Größte Modulgröße, bei der QR (+Rahmen, +Text) mit Randabstand in den Umriss passt. */
@@ -183,11 +190,11 @@ export function shiftToEdge(p, dir, axis = 'x') {
 }
 
 /** Zulässiger Y-Bereich der QR-Gruppe (Mittelpunkt) bei x und Größe hs. */
-function feasibleY(p, hs, ctx, x) {
+function feasibleY(p, hs, ctx, x, quick = false) {
   const ys = ctx.poly.map(q => q[1]);
   let first = null, last = null;
-  for (let y = Math.min(...ys) - 5; y <= Math.max(...ys) + 5; y += 0.25) {
-    if (qrOk({ ...p, qrX: x, qrY: y }, hs, ctx)) { if (first === null) first = y; last = y; }
+  for (let y = Math.min(...ys) - 5; y <= Math.max(...ys) + 5; y += quick ? 0.5 : 0.25) {
+    if (qrOk({ ...p, qrX: x, qrY: y }, hs, ctx)) { if (first === null) first = y; last = y; if (quick) break; }
   }
   return first === null ? null : { lo: first, hi: last };
 }
@@ -196,40 +203,63 @@ function feasibleY(p, hs, ctx, x) {
  * Platziert die QR-Gruppe in maximaler Größe (über alle Positionen, also auch unterhalb der Überschrift)
  * mode: 'center' | 'left' | 'right' | 'top' | 'bottom'  →  { qrX, qrY }
  */
-export function placeQR(p, mode) {
+export function placeQR(p, mode, obstacle = null) {
   const n = makeQR(wifiString(p), p.ecc).n;
-  const ctx = context(p);
+  const ctx = { ...context(p), obstacle };
   const hsOf = ms => ((n + 2 * p.quiet) * ms) / 2 + frameExtra(p);
+  const W = p.width;
+  const xsAll = [0, ...[0.1, 0.2, 0.3, 0.4].flatMap(f => [f * W, -f * W])];
+  const exist = hs => xsAll.some(x => feasibleY(p, hs, ctx, x, true));
   let ms = p.moduleSize;
   if (p.autoSize) {
-    let lo = 0.05, hi = Math.min(5, fitModuleSize({ ...p, qrX: 0, qrY: 0 }, n, { ...ctx, tq: null, limitTop: Infinity }) + 0.01);
-    if (!feasibleY(p, hsOf(lo), ctx, 0)) return { qrX: 0, qrY: 0 };
-    for (let k = 0; k < 22; k++) { const mid = (lo + hi) / 2; if (feasibleY(p, hsOf(mid), ctx, 0)) lo = mid; else hi = mid; }
+    let lo = 0.05, hi = Math.min(5, fitModuleSize({ ...p, qrX: 0, qrY: 0 }, n, { ...ctx, tq: null, limitTop: Infinity, obstacle: null }) + 0.01);
+    if (!exist(hsOf(lo))) return { qrX: 0, qrY: 0 };
+    for (let k = 0; k < 20; k++) { const mid = (lo + hi) / 2; if (exist(hsOf(mid))) lo = mid; else hi = mid; }
     ms = Math.floor(lo * 100) / 100;
   }
   const hs = hsOf(ms);
-  const r = feasibleY(p, hs, ctx, 0);
-  if (!r) return { qrX: 0, qrY: 0 };
+  const feas = xsAll.map(x => ({ x, r: feasibleY(p, hs, ctx, x) })).filter(f => f.r);
+  if (!feas.length) return { qrX: 0, qrY: 0 };
   const round = v => Math.round(v * 100) / 100;
-  if (mode === 'top') return { qrX: 0, qrY: round(r.hi) };
-  if (mode === 'bottom') return { qrX: 0, qrY: round(r.lo) };
+  const byX = (a, b) => a.x - b.x;
+  let pick;
+  if (mode === 'left') pick = [...feas].sort(byX)[0];
+  else if (mode === 'right') pick = [...feas].sort(byX).at(-1);
+  else pick = [...feas].sort((a, b) => Math.abs(a.x) - Math.abs(b.x))[0];
+  const { x: px, r } = pick;
+  if (mode === 'top') return { qrX: round(px), qrY: round(r.hi) };
+  if (mode === 'bottom') return { qrX: round(px), qrY: round(r.lo) };
   const y0 = (r.lo + r.hi) / 2;
-  if (mode === 'center') return { qrX: 0, qrY: round(y0) };
+  if (mode === 'center') return { qrX: round(px), qrY: round(y0) };
   const dir = mode === 'left' ? -1 : 1;
   let lo = 0, hi = p.width;
-  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (qrOk({ ...p, qrX: dir * mid, qrY: y0 }, hs, ctx)) lo = mid; else hi = mid; }
-  return { qrX: round(dir * lo - dir * 0.005), qrY: round(y0) };
+  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (qrOk({ ...p, qrX: px + dir * mid, qrY: y0 }, hs, ctx)) lo = mid; else hi = mid; }
+  return { qrX: round(px + dir * lo - dir * 0.005), qrY: round(y0) };
 }
 
-/** NFC-Tag (+Text darunter) seitlich bis an den Rand schieben. */
-export function nfcShiftToEdge(p, dir) {
+/** Rechteck, das Tag + Symbol + Text des NFC-Blocks belegt (für Kollisionsvermeidung). */
+export function nfcBlock(p) {
   const ctx = context(p);
   const tol = p.nfcTolerance;
   const swap = p.nfcShape === 'rect' && +p.nfcRot === 90;
   const w = p.nfcShape === 'round' ? p.nfcDiameter + tol : (swap ? p.nfcHeight : p.nfcWidth) + tol;
   const h = p.nfcShape === 'round' ? p.nfcDiameter + tol : (swap ? p.nfcWidth : p.nfcHeight) + tol;
-  const ok = x => {
-    const y = p.nfcY || 0;
+  const x = p.nfcX || 0, y = p.nfcY || 0;
+  let b = { x0: x - w / 2, x1: x + w / 2, y0: y - h / 2, y1: y + h / 2 };
+  if (p.nfcSymbol) { const sy = contactlessSymbol(p.nfcSymSize); b = { x0: Math.min(b.x0, x - sy.w / 2), x1: Math.max(b.x1, x + sy.w / 2), y0: Math.min(b.y0, y - sy.h / 2), y1: Math.max(b.y1, y + sy.h / 2) }; }
+  if (ctx.tn) b = { x0: Math.min(b.x0, x - ctx.tn.w / 2), x1: Math.max(b.x1, x + ctx.tn.w / 2), y0: Math.min(b.y0, y - h / 2 - p.textGap - ctx.tn.h), y1: b.y1 };
+  return b;
+}
+
+/** NFC-Tag (+Text darunter) seitlich bis an den Rand schieben. */
+export function nfcShiftToEdge(p, dir, axis = 'x') {
+  const ctx = context(p);
+  const tol = p.nfcTolerance;
+  const swap = p.nfcShape === 'rect' && +p.nfcRot === 90;
+  const w = p.nfcShape === 'round' ? p.nfcDiameter + tol : (swap ? p.nfcHeight : p.nfcWidth) + tol;
+  const h = p.nfcShape === 'round' ? p.nfcDiameter + tol : (swap ? p.nfcWidth : p.nfcHeight) + tol;
+  const ok = v => {
+    const x = axis === 'x' ? v : p.nfcX || 0, y = axis === 'y' ? v : p.nfcY || 0;
     const pts = p.nfcShape === 'round'
       ? Array.from({ length: 24 }, (_, i) => [x + (w / 2) * Math.cos((i / 24) * 6.2832), y + (h / 2) * Math.sin((i / 24) * 6.2832)])
       : [[x - w / 2, y - h / 2], [x + w / 2, y - h / 2], [x + w / 2, y + h / 2], [x - w / 2, y + h / 2]];
@@ -238,7 +268,7 @@ export function nfcShiftToEdge(p, dir) {
     return y + h / 2 <= ctx.limitTop + 1e-9;
   };
   if (!ok(0)) return 0;
-  let lo = 0, hi = p.width;
+  let lo = 0, hi = Math.max(p.width, p.height || p.width);
   for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (ok(dir * mid)) lo = mid; else hi = mid; }
   return dir * Math.floor(lo * 100) / 100;
 }

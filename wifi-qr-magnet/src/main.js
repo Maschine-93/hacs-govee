@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { build, placeQR, nfcShiftToEdge, toBinarySTL, to3MF } from './geometry.js';
+import { build, placeQR, nfcShiftToEdge, nfcBlock, toBinarySTL, to3MF } from './geometry.js';
 import { FONTS, setCustomFont, customName } from './fonts.js';
 
 const DEFAULTS = {
@@ -26,6 +26,7 @@ const PRESETS = {
   'Oval': { type: 'ellipse', width: 80, height: 60 },
   'Superellipse (Squircle)': { type: 'superellipse', width: 65, height: 65, exponent: 4 },
   'Visitenkarte': { type: 'rrect', width: 85, height: 55, radiusAll: 3, perCorner: false },
+  'Visitenkarte hochkant': { type: 'rrect', width: 55, height: 85, radiusAll: 3, perCorner: false },
   'Blatt (2 Ecken rund)': { type: 'rrect', width: 60, height: 60, perCorner: true, rTR: 20, rTL: 0, rBL: 20, rBR: 0 },
 };
 
@@ -50,6 +51,7 @@ const SECTIONS = [
     sum: p => `${{ rrect: 'Rechteck', ellipse: 'Oval', circle: 'Kreis', superellipse: 'Superellipse' }[p.type]} · ${p.width}${p.type === 'circle' ? '' : '×' + p.height} mm · ${p.baseThickness} mm dick`,
     rows: [
       ['type', ['rrect', 'ellipse', 'circle', 'superellipse'], 'Grundform', { rrect: 'Rechteck (Ecken einstellbar)', ellipse: 'Oval', circle: 'Kreis', superellipse: 'Superellipse' }],
+      ['orient', 'orient', 'Ausrichtung', null, p => p.type !== 'circle'],
       ['width', 'num', 'Breite / Durchmesser (mm)', 20, 150, 1],
       ['height', 'num', 'Höhe (mm)', 20, 150, 1, p => p.type !== 'circle'],
       ['baseThickness', 'num', 'Dicke der Platte (mm)', 1, 10, 0.1],
@@ -204,6 +206,13 @@ for (const s of SECTIONS) {
 
   for (const f of s.rows) {
     const [key, kind, label] = f;
+    if (kind === 'orient') {
+      const mk = (txt, portrait) => { const b = el('button', { type: 'button', class: 'seg' }, txt); b.onclick = () => setOrientation(portrait); return b; };
+      const quer = mk('▭  Quer', false), hoch = mk('▯  Hochkant', true);
+      const r = el('div', { class: 'row' }, el('span', {}, label), el('div', { class: 'segs' }, quer, hoch));
+      rows.push({ key, kind, input: { quer, hoch }, row: r, showFn: f[4] });
+      inner.append(r); continue;
+    }
     if (kind === 'note') {
       const r = el('div', { class: 'offnote', style: 'display:block;margin:10px 0' }, label);
       rows.push({ key, kind, input: null, row: r, showFn: f[4] });
@@ -281,9 +290,10 @@ for (const s of SECTIONS) {
 function updateSummaries() { for (const { s, sum } of cards) sum.textContent = s.sum(P); }
 function syncUI() {
   for (const { key, kind, input, row, showFn } of rows) {
-    if (kind === 'num') { input.num.value = P[key]; input.rng.value = P[key]; }
+    if (kind === 'orient') { input.quer.classList.toggle('on', P.width > P.height); input.hoch.classList.toggle('on', P.height > P.width); }
+    else if (kind === 'num') { input.num.value = P[key]; input.rng.value = P[key]; }
     else if (kind === 'bool') input.checked = !!P[key];
-    else if (kind !== 'sub' && kind !== 'btns' && kind !== 'file' && kind !== 'note') input.value = P[key];
+    else if (kind !== 'sub' && kind !== 'btns' && kind !== 'file' && kind !== 'note' && kind !== 'orient') input.value = P[key];
     row.style.display = !showFn || showFn(P) ? '' : 'none';
   }
   for (const { s, card, sum, sw } of cards) {
@@ -329,6 +339,23 @@ let model = null, timer = null, firstFit = true, lastDim = '', lastD = 0;
 function update() {
   clearTimeout(timer);
   timer = setTimeout(rebuild, 60);
+}
+// Quer ↔ Hochkant: Seiten tauschen und alle Positionen mit drehen
+function setOrientation(portrait) {
+  if (P.width === P.height || (P.height > P.width) === portrait) return;
+    [P.width, P.height] = [P.height, P.width];
+  [P.magSpacingX, P.magSpacingY] = [P.magSpacingY, P.magSpacingX];
+  if (P.nfcShape === 'rect') P.nfcRot = +P.nfcRot === 90 ? 0 : 90;
+  P.hOffX = 0; P.hOffY = 0;
+  P.qrX = P.qrY = 0; P.nfcX = P.nfcY = 0;  const c = { tl: P.rTL, tr: P.rTR, br: P.rBR, bl: P.rBL };
+  if (portrait) { P.rTR = c.tl; P.rBR = c.tr; P.rBL = c.br; P.rTL = c.bl; }
+  else { P.rTL = c.tr; P.rTR = c.br; P.rBR = c.bl; P.rBL = c.tl; }
+  // Sinnvolle Neuanordnung: Quer → QR links / NFC rechts, Hochkant → QR oben / NFC unten
+  if (P.nfc) {
+    if (portrait) P.nfcY = nfcShiftToEdge(qOf(P), -1, 'y'); else P.nfcX = nfcShiftToEdge(qOf(P), 1, 'x');
+    Object.assign(P, placeQR(qOf(P), portrait ? 'top' : 'left', nfcBlock(qOf(P))));
+  } else Object.assign(P, placeQR(qOf(P), 'center'));
+  afterChange();
 }
 function qOf(p) {
   const q = { ...p, radii: [p.rTR, p.rTL, p.rBL, p.rBR], magCount: +p.magCount };
