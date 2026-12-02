@@ -103,14 +103,12 @@ const inRect = (poly, cx, cy, w, h) => [[cx - w / 2, cy - h / 2], [cx + w / 2, c
 /* ---------- Texte: Überschrift (h), QR-Text (q), NFC-Text (n) ---------- */
 
 const textCache = new Map();
-export function roleText(p, role, warnings) {
-  const txt = (p[`${role}Text`] || '').trim();
-  if (!txt) return null;
-  const key = [role, txt, p[`${role}Size`], p[`${role}Font`], fontVersion()].join('|');
+function lineInfo(txt, size, fontKey, warnings) {
+  const key = [txt, size, fontKey, fontVersion()].join('|');
   let v = textCache.get(key);
   if (!v) {
     try {
-      const shapes = textShapes(getFont(p[`${role}Font`]), txt, p[`${role}Size`]);
+      const shapes = textShapes(getFont(fontKey), txt, size);
       if (!shapes.length) v = { error: 'enthält keine druckbaren Zeichen in dieser Schrift' };
       else {
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -118,17 +116,40 @@ export function roleText(p, role, warnings) {
         v = { shapes, w: x1 - x0, h: y1 - y0, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
       }
     } catch (e) { v = { error: `Schrift konnte nicht verarbeitet werden (${e.message})` }; }
-    if (textCache.size > 60) textCache.clear();
+    if (textCache.size > 80) textCache.clear();
     textCache.set(key, v);
   }
   if (v.error) { if (warnings) warnings.push(`Text „${txt}“: ${v.error}.`); return null; }
   return v;
 }
+export function roleText(p, role, warnings) {
+  const txt = (p[`${role}Text`] || '').trim();
+  return txt ? lineInfo(txt, p[`${role}Size`], p[`${role}Font`], warnings) : null;
+}
+/** Mehrzeiliger Block (Text, Netzwerkname, Passwort), zentriert; items[i].dy = Versatz der Zeilenmitte zur Blockmitte. */
+function stackBlock(specs, warnings) {
+  const lines = specs.map(sp => ({ t: lineInfo(sp.txt, sp.size, sp.font, warnings) })).filter(l => l.t);
+  if (!lines.length) return null;
+  const gap = 0.4 * (specs.reduce((a, sp) => a + sp.size, 0) / specs.length);
+  const h = lines.reduce((a, l) => a + l.t.h, 0) + gap * (lines.length - 1);
+  const w = Math.max(...lines.map(l => l.t.w));
+  let y = h / 2;
+  const items = lines.map(l => { const it = { t: l.t, dy: y - l.t.h / 2 }; y -= l.t.h + gap; return it; });
+  return { w, h, items };
+}
+function qrCaption(p, warnings) {
+  const specs = [];
+  const q = (p.qText || '').trim();
+  if (q) specs.push({ txt: q, size: p.qSize, font: p.qFont });
+  if (p.showSsid && (p.ssid || '').trim()) specs.push({ txt: `WLAN: ${p.ssid.trim()}`, size: p.wSize, font: p.wFont });
+  if (p.showPass && p.enc !== 'nopass' && (p.password || '').trim()) specs.push({ txt: `Passwort: ${p.password.trim()}`, size: p.wSize, font: p.wFont });
+  return specs.length ? stackBlock(specs, warnings) : null;
+}
 
 /** Gemeinsame Größen: Umriss, Texte, Überschrift-Position und obere Grenze für QR/NFC. */
 function context(p, warnings) {
   const poly = outline(p, p.margin);
-  const th = roleText(p, 'h', warnings), tq = roleText(p, 'q', warnings), tn = p.nfc ? roleText(p, 'n', warnings) : null;
+  const th = roleText(p, 'h', warnings), tq = qrCaption(p, warnings), tn = p.nfc ? roleText(p, 'n', warnings) : null;
   let head = null;
   if (th && poly.length) {
     const x = p.hOffX || 0;
@@ -482,7 +503,7 @@ export function build(p) {
   const outer05 = outline(p, 0.5);
   const items = [];
   if (ctx.th && ctx.head) items.push({ t: ctx.th, x: ctx.head.x, y: ctx.head.y, name: 'Überschrift' });
-  if (ctx.tq) items.push({ t: ctx.tq, x: grp.capX, y: grp.capY, name: 'QR-Text' });
+  if (ctx.tq) for (const it of ctx.tq.items) items.push({ t: it.t, x: grp.capX, y: grp.capY + it.dy, name: 'QR-Text' });
   if (ctx.tn && nfcBox) items.push({ t: ctx.tn, x: (nfcBox.x0 + nfcBox.x1) / 2, y: nfcBox.y0 - p.textGap - ctx.tn.h / 2, name: 'NFC-Text' });
   for (const it of items) {
     const { t, x, y } = it;

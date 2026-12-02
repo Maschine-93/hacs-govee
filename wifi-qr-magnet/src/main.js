@@ -4,7 +4,7 @@ import { build, placeQR, nfcShiftToEdge, nfcBlock, toBinarySTL, to3MF } from './
 import { FONTS, setCustomFont, customName } from './fonts.js';
 
 const DEFAULTS = {
-  ssid: 'Mein-WLAN', password: 'geheimes-passwort', enc: 'WPA', hidden: false, ecc: 'M',
+  showSsid: false, showPass: false, wSize: 3.5, wFont: 'interBold', ssid: 'Mein-WLAN', password: 'geheimes-passwort', enc: 'WPA', hidden: false, ecc: 'M',
   type: 'rrect', width: 60, height: 60, exponent: 4,
   radiusAll: 8, perCorner: false, rTR: 8, rTL: 8, rBL: 8, rBR: 8,
   baseThickness: 3, qrHeight: 0.8, margin: 3, quiet: 2, autoSize: true, moduleSize: 1.0, qrX: 0, qrY: 0,
@@ -33,6 +33,7 @@ const PRESETS = {
 
 let P = { ...DEFAULTS };
 try { Object.assign(P, JSON.parse(localStorage.getItem('wqm') || '{}')); } catch {}
+P.xray = false; // Innenansicht ist nur vorübergehend
 
 /* ---------- UI ---------- */
 const $ = id => document.getElementById(id);
@@ -43,12 +44,17 @@ const SURF_NAMES = { textured: 'Textured PEI (dunkel)', smooth: 'Smooth PEI (hel
 const FONT_NAMES = Object.fromEntries(Object.entries(FONTS).map(([k, v]) => [k, v.name]));
 const SECTIONS = [
   { id: 'wifi', title: 'WLAN-Zugang', color: '#3b82f6', open: true,
-    sum: p => `${p.ssid || '–'} · ${{ WPA: 'WPA', WEP: 'WEP', nopass: 'offen' }[p.enc]}`,
+    sum: p => `${p.ssid || '–'} · ${{ WPA: 'WPA', WEP: 'WEP', nopass: 'offen' }[p.enc]}${p.showSsid || p.showPass ? ' · Text auf Teil' : ''}`,
     rows: [
       ['ssid', 'text', 'Netzwerkname (SSID)'],
       ['password', 'text', 'Passwort', null, p => p.enc !== 'nopass'],
       ['enc', ['WPA', 'WEP', 'nopass'], 'Verschlüsselung', { WPA: 'WPA/WPA2/WPA3', WEP: 'WEP', nopass: 'Offen (kein Passwort)' }],
       ['hidden', 'bool', 'Verstecktes Netzwerk'],
+      ['-', 'sub', 'Auf dem Druckteil anzeigen (unter dem QR-Code)'],
+      ['showSsid', 'bool', 'Netzwerkname als Text anzeigen'],
+      ['showPass', 'bool', 'Passwort als Text anzeigen', p => p.enc !== 'nopass'],
+      ['wFont', Object.keys(FONTS), 'Schriftart', FONT_NAMES, p => p.showSsid || (p.showPass && p.enc !== 'nopass')],
+      ['wSize', 'num', 'Schriftgröße (mm)', 2, 12, 0.5, p => p.showSsid || (p.showPass && p.enc !== 'nopass')],
     ] },
   { id: 'shape', title: 'Form & Größe', color: '#f59e0b', open: true,
     sum: p => `${{ rrect: 'Rechteck', ellipse: 'Oval', circle: 'Kreis', superellipse: 'Superellipse' }[p.type]} · ${p.width}${p.type === 'circle' ? '' : '×' + p.height} mm · ${p.baseThickness} mm dick`,
@@ -144,7 +150,6 @@ const SECTIONS = [
       ['-', 'sub', 'Symbol auf der Oberfläche'],
       ['nfcSymbol', 'bool', 'NFC-Symbol über dem Tag anbringen'],
       ['nfcSymSize', 'num', 'Symbolgröße (mm)', 5, 40, 0.5, p => p.nfcSymbol],
-      ['xray', 'bool', 'Innenansicht (Platte transparent)'],
     ] },
   { id: 'colors', title: 'Farben', color: 'conic-gradient(#f4f4f4 0 50%, #111 0)', open: false,
     sum: p => `Druckplatte: ${BED_NAMES[p.bed] || '–'}`,
@@ -241,6 +246,7 @@ for (const s of SECTIONS) {
           FONT_NAMES.custom = 'Eigene: ' + f.name;
           document.querySelectorAll('select').forEach(sel => { if (sel.dataset.fontSel && !sel.querySelector('option[value=custom]')) sel.append(el('option', { value: 'custom' }, FONT_NAMES.custom)); });
           for (const k of ['h', 'q', 'n']) if (P[`${k}Text`]) P[`${k}Font`] = 'custom';
+          if (P.showSsid || P.showPass) P.wFont = 'custom';
           afterChange();
         } catch (e) { note.textContent = 'Schrift konnte nicht gelesen werden: ' + e.message; }
       };
@@ -407,7 +413,7 @@ function qOf(p) {
 }
 let bedKey = '';
 function rebuild() {
-  try { localStorage.setItem('wqm', JSON.stringify(P)); } catch {}
+  try { localStorage.setItem('wqm', JSON.stringify({ ...P, xray: false })); } catch {}
   const q = qOf(P);
   const warn = $('warn'), info = $('info');
   try {
@@ -420,9 +426,9 @@ function rebuild() {
   meshes = [makeMesh(model.base, P.baseColor), makeMesh(model.qr, P.qrColor)];
   if (model.frameSoup.length) meshes.push(makeMesh(model.frameSoup, P.frameColor));
   if (model.textSoup.length) meshes.push(makeMesh(model.textSoup, P.textColor));
-  if (P.nfc && P.xray) {
+  if (P.xray) {
     meshes[0].material.transparent = true; meshes[0].material.opacity = 0.35; meshes[0].material.depthWrite = false;
-    meshes.push(makeMesh(model.nfcSoup, '#18c5d8'));
+    if (model.nfcSoup.length) meshes.push(makeMesh(model.nfcSoup, '#18c5d8'));
   } else if (P.nfc && P.nfcMode === 'back') meshes.push(makeMesh(model.nfcSoup, '#18c5d8'));
   meshes.forEach(m => scene.add(m));
   if (bedKey !== P.bed + P.bedSurface) { bedKey = P.bed + P.bedSurface; setBed(); }
@@ -444,6 +450,7 @@ function frame() {
   camera.position.set(0, -d * 1.5, d * 1.9);
 }
 $('btnFront').onclick = frame;
+$('btnXray').onclick = () => { P.xray = !P.xray; $('btnXray').setAttribute('aria-pressed', String(P.xray)); update(); };
 $('btnBed').onclick = () => { const [bw, bh] = BEDS[P.bed] || [P.width, P.height || P.width]; const d = Math.max(bw, bh); controls.target.set(0, 0, 0); camera.position.set(0, -d * 1.05, d * 1.25); };
 $('btnBack').onclick = () => { const d = Math.max(P.width, P.height || P.width); controls.target.set(0, 0, 0); camera.position.set(0, d * 0.5, -d * 2.2); };
 

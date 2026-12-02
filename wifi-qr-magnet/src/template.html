@@ -55,6 +55,7 @@ input.switch:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .exportbar{position:sticky;bottom:-24px;margin:16px -16px -24px;padding:10px 16px;background:var(--panel);border-top:1px solid var(--line)}
 .exportbar .btns{display:flex;flex-wrap:wrap;gap:6px}
 .exportbar .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin-bottom:6px}
+button[aria-pressed="true"]{background:var(--acc);border-color:var(--acc);color:#fff}
 .segs{display:flex;gap:0}.seg{flex:1;border-radius:0}.seg:first-child{border-radius:6px 0 0 6px}.seg:last-child{border-radius:0 6px 6px 0;margin-left:-1px}.seg.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600;position:relative}
 main{position:relative;min-width:0}
 canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
@@ -86,7 +87,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 </aside>
 <main>
   <canvas id="view"></canvas>
-  <div class="view"><button id="btnBed" type="button">Ganze Platte</button><button id="btnFront" type="button">Vorderseite</button><button id="btnBack" type="button">Rückseite</button></div>
+  <div class="view"><button id="btnXray" type="button" aria-pressed="false">Innenansicht</button><button id="btnBed" type="button">Ganze Platte</button><button id="btnFront" type="button">Vorderseite</button><button id="btnBack" type="button">Rückseite</button></div>
   <div class="bar"><div id="warn"></div><div id="info"></div></div>
 </main>
 <script>/*APP*/</script>
