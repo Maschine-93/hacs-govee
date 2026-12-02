@@ -183,18 +183,109 @@ export function magnetCenters(p) {
   return [[-dx, -dy], [dx, -dy], [dx, dy], [-dx, dy]];
 }
 
+/* ---------- Text & automatische Anordnung ---------- */
+
+function prepareTexts(p, warnings, f = 1) {
+  const lines = [];
+  for (let i = 1; i <= 3; i++) {
+    const txt = (p[`t${i}Text`] || '').trim();
+    if (!txt) continue;
+    let shapes;
+    try { shapes = textShapes(getFont(p[`t${i}Font`]), txt, p[`t${i}Size`] * f); } catch (e) { warnings.push(`Text ${i}: Schrift konnte nicht verarbeitet werden (${e.message}).`); continue; }
+    if (!shapes.length) { warnings.push(`Text ${i}: enthält keine druckbaren Zeichen in dieser Schrift.`); continue; }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const sh of shapes) for (const v of sh.getPoints(4)) { x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y); }
+    lines.push({ i, shapes, w: x1 - x0, h: y1 - y0, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 });
+  }
+  return lines;
+}
+
+/** Ordnet QR-Code (+Rahmen) und Textblock gemeinsam an. Gibt null zurück, wenn nichts passt. */
+function solveLayout(p, n, lines, msFixed, f = 1) {
+  const poly = outline(p, p.margin);
+  if (!poly.length) return null;
+  const gapL = 0.4 * (lines.reduce((a, l) => a + p[`t${l.i}Size`] * f, 0) / lines.length);
+  const Hb = lines.reduce((a, l) => a + l.h, 0) + gapL * (lines.length - 1);
+  const Wb = Math.max(...lines.map(l => l.w));
+  const gap = p.textGap;
+  const mode = p.textLayout; // below | above | right | left
+  const vertical = mode === 'below' || mode === 'above';
+  const xs = poly.map(q => q[0]), ys = poly.map(q => q[1]);
+  const lo0 = vertical ? Math.min(...ys) : Math.min(...xs);
+  const hi0 = vertical ? Math.max(...ys) : Math.max(...xs);
+  const extra = frameExtra(p);
+  const inside = (cx, cy, w, h) => [[cx - w / 2, cy - h / 2], [cx + w / 2, cy - h / 2], [cx + w / 2, cy + h / 2], [cx - w / 2, cy + h / 2]].every(c => pointInPoly(c, poly));
+  const place = (ms, t) => {
+    const hs = ((n + 2 * p.quiet) * ms) / 2 + extra;
+    let qx = 0, qy = 0, bx = 0, by = 0;
+    if (mode === 'below') { qy = t + Hb + gap + hs; by = t + Hb / 2; }
+    else if (mode === 'above') { qy = t + hs; by = t + 2 * hs + gap + Hb / 2; }
+    else if (mode === 'right') { qx = t + hs; bx = t + 2 * hs + gap + Wb / 2; }
+    else { bx = t + Wb / 2; qx = t + Wb + gap + hs; }
+    const ok = inside(qx, qy, 2 * hs, 2 * hs) && inside(bx, by, Wb, Hb);
+    return { ok, hs, qx, qy, bx, by, G: 2 * hs + gap + (vertical ? Hb : Wb) };
+  };
+  const find = ms => {
+    const G = place(ms, 0).G;
+    const span = hi0 - lo0 - G;
+    if (span < 0) return null;
+    const centerT = -G / 2; // Gruppe mittig auf der Platte
+    const cands = [];
+    for (let d = 0; d <= span + 1e-9; d += 0.5) cands.push(lo0 + d);
+    cands.sort((a, b) => Math.abs(a - centerT) - Math.abs(b - centerT));
+    for (const t of cands) { const r = place(ms, t); if (r.ok) return r; }
+    return null;
+  };
+  let ms = msFixed;
+  if (!ms) {
+    let lo = 0.05, hi = Math.min(5, fitModuleSize({ ...p, qrX: 0, qrY: 0 }, n));
+    if (!find(lo)) return null;
+    for (let k = 0; k < 24; k++) { const mid = (lo + hi) / 2; if (find(mid)) lo = mid; else hi = mid; }
+    ms = Math.floor(lo * 100) / 100;
+  }
+  const r = find(ms);
+  if (!r) return null;
+  const pos = {};
+  let yTop = r.by + Hb / 2;
+  for (const l of lines) { pos[l.i] = [r.bx, yTop - l.h / 2]; yTop -= l.h + gapL; }
+  return { ms, qx: r.qx, qy: r.qy, pos };
+}
+
 export function build(p) {
   const warnings = [];
   const text = wifiString(p);
   const qr = makeQR(text, p.ecc);
-  const auto = fitModuleSize(p, qr.n);
-  const ms = p.autoSize ? auto : p.moduleSize;
+  let lines = prepareTexts(p, warnings);
+  let auto = fitModuleSize(p, qr.n);
+  let ms = p.autoSize ? auto : p.moduleSize;
+  let qx = p.qrX || 0, qy = p.qrY || 0;
+  const textPos = {};
+  for (const l of lines) textPos[l.i] = [p[`t${l.i}X`], p[`t${l.i}Y`]];
+  let autoLayout = false;
+  if (lines.length && p.textLayout !== 'manual') {
+    let lay = solveLayout(p, qr.n, lines, p.autoSize ? 0 : p.moduleSize);
+    if (p.textAuto) {
+      // Schrift so groß wie möglich, solange die QR-Module mindestens die Zielgröße behalten
+      const target = p.autoSize ? p.textMs : p.moduleSize;
+      const ok = f => { const L = prepareTexts(p, [], f); const r = solveLayout(p, qr.n, L, p.autoSize ? 0 : p.moduleSize, f); return r && r.ms >= target - 1e-9 ? { L, r, f } : null; };
+      let best = ok(1);
+      if (!best) {
+        let a = 0.3, b = 1; // a = klein (ok?), b = groß (nicht ok)
+        let fa = ok(a);
+        if (fa) { best = fa; for (let k = 0; k < 7; k++) { const m = (a + b) / 2; const r = ok(m); if (r) { best = r; a = m; } else b = m; } }
+        else { const L = prepareTexts(p, [], a); best = { L, r: solveLayout(p, qr.n, L, p.autoSize ? 0 : p.moduleSize, a), f: a }; }
+      }
+      if (best && best.r) { lines = best.L; lay = best.r; if (best.f < 0.999) warnings.push(`Text wurde automatisch auf ${Math.round(best.f * 100)} % verkleinert, damit der QR-Code groß genug bleibt.`); }
+    }
+    if (lay) { ms = lay.ms; auto = lay.ms; qx = lay.qx; qy = lay.qy; Object.assign(textPos, lay.pos); autoLayout = true; }
+    else warnings.push('QR-Code und Text passen nicht gemeinsam auf die Platte – Platte vergrößern, Text verkleinern oder „Frei positionieren“ wählen.');
+  }
   const total = (qr.n + 2 * p.quiet) * ms;
 
   // Passt das QR?
   const poly = outline(p, p.margin);
   const hs = total / 2 + frameExtra(p);
-  if (!poly.length || !corners(p, hs).every(c => pointInPoly(c, poly)))
+  if (!poly.length || !corners({ qrX: qx, qrY: qy }, hs).every(c => pointInPoly(c, poly)))
     warnings.push('QR-Code ragt über den Rand – Modulgröße verkleinern, Form vergrößern oder Randabstand senken.');
   if (ms < 0.8) warnings.push(`Module sind nur ${ms.toFixed(2)} mm groß – mit 0,4-mm-Düse schwer druckbar/scanbar. Form größer oder weniger Text/ECC „L“ wählen.`);
 
@@ -287,12 +378,11 @@ export function build(p) {
   }
   const off = (qr.n * ms) / 2;
   const qrParts = boxes.map(([r0, r1, c0, c1]) =>
-    boxSoup(c0 * ms - off + (p.qrX || 0), off - (r1 + 1) * ms + (p.qrY || 0), baseT, (c1 + 1) * ms - off + (p.qrX || 0), off - r0 * ms + (p.qrY || 0), baseT + p.qrHeight));
+    boxSoup(c0 * ms - off + qx, off - (r1 + 1) * ms + qy, baseT, (c1 + 1) * ms - off + qx, off - r0 * ms + qy, baseT + p.qrHeight));
   const qrSoup = concat(qrParts);
 
   // Rahmen um den QR-Code
   let frameSoup = new Float32Array(0);
-  const qx = p.qrX || 0, qy = p.qrY || 0;
   if (p.frame) {
     const inW = total + 2 * p.frameGap, outW = inW + 2 * p.frameW;
     const R = Math.min(p.frameR, outW / 2), r = Math.max(R - p.frameW, 0);
@@ -312,28 +402,20 @@ export function build(p) {
   const textParts = [];
   const qrBox = [qx - hs, qy - hs, qx + hs, qy + hs];
   const outer05 = outline(p, 0.5);
-  for (let i = 1; i <= 3; i++) {
-    const txt = (p[`t${i}Text`] || '').trim();
-    if (!txt) continue;
-    let shapes;
-    try { shapes = textShapes(getFont(p[`t${i}Font`]), txt, p[`t${i}Size`]); } catch (e) { warnings.push(`Text ${i}: Schrift konnte nicht verarbeitet werden (${e.message}).`); continue; }
-    if (!shapes.length) { warnings.push(`Text ${i}: enthält keine druckbaren Zeichen in dieser Schrift.`); continue; }
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const sh of shapes) for (const v of sh.getPoints(4)) { x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y); }
-    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-    const tx = p[`t${i}X`], ty = p[`t${i}Y`];
-    const bx0 = tx - (x1 - x0) / 2, bx1 = tx + (x1 - x0) / 2, by0 = ty - (y1 - y0) / 2, by1 = ty + (y1 - y0) / 2;
+  for (const l of lines) {
+    const [tx, ty] = textPos[l.i];
+    const bx0 = tx - l.w / 2, bx1 = tx + l.w / 2, by0 = ty - l.h / 2, by1 = ty + l.h / 2;
     if (!outer05.length || ![[bx0, by0], [bx1, by0], [bx1, by1], [bx0, by1]].every(c => pointInPoly(c, outer05)))
-      warnings.push(`Text ${i} ragt über den Rand der Platte.`);
-    if (bx0 < qrBox[2] && bx1 > qrBox[0] && by0 < qrBox[3] && by1 > qrBox[1])
-      warnings.push(`Text ${i} überlappt den QR-Code${p.frame ? ' bzw. den Rahmen' : ''}.`);
-    const g = new THREE.ExtrudeGeometry(shapes, { depth: p.textHeight, bevelEnabled: false, curveSegments: 6 });
-    g.translate(tx - cx, ty - cy, baseT);
+      warnings.push(`Text ${l.i} ragt über den Rand der Platte.`);
+    if (!autoLayout && bx0 < qrBox[2] && bx1 > qrBox[0] && by0 < qrBox[3] && by1 > qrBox[1])
+      warnings.push(`Text ${l.i} überlappt den QR-Code${p.frame ? ' bzw. den Rahmen' : ''}.`);
+    const g = new THREE.ExtrudeGeometry(l.shapes, { depth: p.textHeight, bevelEnabled: false, curveSegments: 6 });
+    g.translate(tx - l.cx, ty - l.cy, baseT);
     textParts.push(soupFromGeometry(g));
   }
   const textSoup = concat(textParts);
 
-  return { base, qr: qrSoup, frameSoup, textSoup, nfcSoup, nfc, info: { n: qr.n, ms, auto, total, text, modules: boxes.length }, warnings };
+  return { base, qr: qrSoup, frameSoup, textSoup, nfcSoup, nfc, info: { n: qr.n, ms, auto, total, text, modules: boxes.length, autoLayout }, warnings };
 }
 
 /* ---------- Export ---------- */

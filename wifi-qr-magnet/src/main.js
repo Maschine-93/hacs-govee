@@ -12,7 +12,7 @@ const DEFAULTS = {
   nfc: false, nfcMode: 'back', nfcShape: 'round', nfcDiameter: 25, nfcWidth: 38, nfcHeight: 22, nfcRadius: 2, nfcRot: 0,
   nfcThickness: 0.6, nfcTolerance: 0.3, nfcFloor: 0.8, nfcX: 0, nfcY: 0, xray: false,
   frame: false, frameW: 1.2, frameGap: 0.5, frameR: 4, frameH: 0.8,
-  textHeight: 0.8,
+  textHeight: 0.8, textLayout: 'below', textGap: 3, textAuto: true, textMs: 1.0,
   t1Text: '', t1Size: 7, t1Font: 'interBold', t1X: 0, t1Y: -22,
   t2Text: '', t2Size: 5, t2Font: 'interReg', t2X: 0, t2Y: -30,
   t3Text: '', t3Size: 5, t3Font: 'interReg', t3X: 0, t3Y: -36,
@@ -65,11 +65,12 @@ const SECTIONS = [
   { id: 'qr', title: 'QR-Code', color: '#111827', open: false,
     sum: p => `${p.qrX || p.qrY ? `versetzt ${p.qrX}/${p.qrY} mm · ` : 'mittig · '}Korrektur ${p.ecc} · ${p.autoSize ? 'automatisch groß' : p.moduleSize + ' mm Module'} · ${p.qrHeight} mm hoch`,
     rows: [
-      ['-', 'sub', 'Position auf der Platte'],
-      ['qrX', 'num', 'Verschieben links ◂ ▸ rechts (mm)', -75, 75, 0.5],
-      ['qrY', 'num', 'Verschieben unten ▾ ▴ oben (mm)', -75, 75, 0.5],
-      ['qrCenter', 'btns', '', [['◂ Links (max. Größe)', p => { p.qrX = shiftToEdge(qOf(p), -1); }], ['Mitte', p => { p.qrX = 0; p.qrY = 0; }], ['Rechts (max. Größe) ▸', p => { p.qrX = shiftToEdge(qOf(p), 1); }]]],
-      ['qrCenterY', 'btns', '', [['▴ Oben (max. Größe)', p => { p.qrY = shiftToEdge(qOf(p), 1, 'y'); }], ['▾ Unten (max. Größe)', p => { p.qrY = shiftToEdge(qOf(p), -1, 'y'); }]]],
+      ['-', 'sub', 'Position auf der Platte', p => !qrAuto(p)],
+      ['qrAutoNote', 'note', 'Position und Größe ergeben sich automatisch aus dem Text-Layout (Karte „Text“). Dort „Frei positionieren“ wählen, um selbst zu schieben.', null, p => qrAuto(p)],
+      ['qrX', 'num', 'Verschieben links ◂ ▸ rechts (mm)', -75, 75, 0.5, p => !qrAuto(p)],
+      ['qrY', 'num', 'Verschieben unten ▾ ▴ oben (mm)', -75, 75, 0.5, p => !qrAuto(p)],
+      ['qrCenter', 'btns', '', [['◂ Links (max. Größe)', p => { p.qrX = shiftToEdge(qOf(p), -1); }], ['Mitte', p => { p.qrX = 0; p.qrY = 0; }], ['Rechts (max. Größe) ▸', p => { p.qrX = shiftToEdge(qOf(p), 1); }]], p => !qrAuto(p)],
+      ['qrCenterY', 'btns', '', [['▴ Oben (max. Größe)', p => { p.qrY = shiftToEdge(qOf(p), 1, 'y'); }], ['▾ Unten (max. Größe)', p => { p.qrY = shiftToEdge(qOf(p), -1, 'y'); }]], p => !qrAuto(p)],
       ['-', 'sub', 'Größe & Aufbau'],
       ['qrHeight', 'num', 'Höhe der Module (mm)', 0.2, 3, 0.1],
       ['margin', 'num', 'Abstand zum Rand (mm)', 0, 15, 0.5],
@@ -89,25 +90,29 @@ const SECTIONS = [
   { id: 'text', title: 'Text', color: '#a855f7', open: false,
     sum: p => [p.t1Text, p.t2Text, p.t3Text].filter(Boolean).join(' · ') || 'kein Text',
     rows: [
+      ['textLayout', ['below', 'above', 'right', 'left', 'manual'], 'Anordnung zum QR-Code (QR bleibt maximal groß)', { below: 'Text unter dem QR-Code', above: 'Text über dem QR-Code', right: 'Text rechts vom QR-Code', left: 'Text links vom QR-Code', manual: 'Frei positionieren' }],
+      ['textGap', 'num', 'Abstand QR-Code ↔ Text (mm)', 0, 15, 0.5, p => p.textLayout !== 'manual'],
+      ['textAuto', 'bool', 'Schrift automatisch verkleinern, damit der QR-Code groß genug bleibt', p => p.textLayout !== 'manual'],
+      ['textMs', 'num', 'Mindest-Modulgröße des QR-Codes (mm)', 0.6, 2, 0.05, p => p.textLayout !== 'manual' && p.textAuto && p.autoSize],
       ['textHeight', 'num', 'Texthöhe über der Platte (mm)', 0.2, 3, 0.1],
       ['-', 'sub', 'Text 1'],
       ['t1Text', 'text', 'Inhalt (leer = kein Text)'],
       ['t1Font', Object.keys(FONTS), 'Schriftart', FONT_NAMES, p => !!p.t1Text],
       ['t1Size', 'num', 'Schriftgröße (mm)', 2, 30, 0.5, p => !!p.t1Text],
-      ['t1X', 'num', 'Position X (mm)', -75, 75, 0.5, p => !!p.t1Text],
-      ['t1Y', 'num', 'Position Y (mm)', -75, 75, 0.5, p => !!p.t1Text],
+      ['t1X', 'num', 'Position X (mm)', -75, 75, 0.5, p => !!p.t1Text && p.textLayout === 'manual'],
+      ['t1Y', 'num', 'Position Y (mm)', -75, 75, 0.5, p => !!p.t1Text && p.textLayout === 'manual'],
       ['-', 'sub', 'Text 2'],
       ['t2Text', 'text', 'Inhalt (leer = kein Text)'],
       ['t2Font', Object.keys(FONTS), 'Schriftart', FONT_NAMES, p => !!p.t2Text],
       ['t2Size', 'num', 'Schriftgröße (mm)', 2, 30, 0.5, p => !!p.t2Text],
-      ['t2X', 'num', 'Position X (mm)', -75, 75, 0.5, p => !!p.t2Text],
-      ['t2Y', 'num', 'Position Y (mm)', -75, 75, 0.5, p => !!p.t2Text],
+      ['t2X', 'num', 'Position X (mm)', -75, 75, 0.5, p => !!p.t2Text && p.textLayout === 'manual'],
+      ['t2Y', 'num', 'Position Y (mm)', -75, 75, 0.5, p => !!p.t2Text && p.textLayout === 'manual'],
       ['-', 'sub', 'Text 3'],
       ['t3Text', 'text', 'Inhalt (leer = kein Text)'],
       ['t3Font', Object.keys(FONTS), 'Schriftart', FONT_NAMES, p => !!p.t3Text],
       ['t3Size', 'num', 'Schriftgröße (mm)', 2, 30, 0.5, p => !!p.t3Text],
-      ['t3X', 'num', 'Position X (mm)', -75, 75, 0.5, p => !!p.t3Text],
-      ['t3Y', 'num', 'Position Y (mm)', -75, 75, 0.5, p => !!p.t3Text],
+      ['t3X', 'num', 'Position X (mm)', -75, 75, 0.5, p => !!p.t3Text && p.textLayout === 'manual'],
+      ['t3Y', 'num', 'Position Y (mm)', -75, 75, 0.5, p => !!p.t3Text && p.textLayout === 'manual'],
       ['-', 'sub', 'Eigene Schrift'],
       ['customFont', 'file', 'Schriftdatei laden (.ttf / .otf / .woff)'],
     ] },
@@ -203,10 +208,15 @@ for (const s of SECTIONS) {
 
   for (const f of s.rows) {
     const [key, kind, label] = f;
+    if (kind === 'note') {
+      const r = el('div', { class: 'offnote', style: 'display:block;margin:10px 0' }, label);
+      rows.push({ key, kind, input: null, row: r, showFn: f[4] });
+      inner.append(r); continue;
+    }
     if (kind === 'btns') {
       const bar = el('div', { class: 'presets', style: 'margin:6px 0' });
       f[3].forEach(([name, fn]) => { const b = el('button', { type: 'button' }, name); b.onclick = () => { fn(P); afterChange(); }; bar.append(b); });
-      rows.push({ key, kind, input: null, row: bar, showFn: null });
+      rows.push({ key, kind, input: null, row: bar, showFn: f[4] });
       inner.append(bar); continue;
     }
     if (kind === 'file') {
@@ -277,7 +287,7 @@ function syncUI() {
   for (const { key, kind, input, row, showFn } of rows) {
     if (kind === 'num') { input.num.value = P[key]; input.rng.value = P[key]; }
     else if (kind === 'bool') input.checked = !!P[key];
-    else if (kind !== 'sub' && kind !== 'btns' && kind !== 'file') input.value = P[key];
+    else if (kind !== 'sub' && kind !== 'btns' && kind !== 'file' && kind !== 'note') input.value = P[key];
     row.style.display = !showFn || showFn(P) ? '' : 'none';
   }
   for (const { s, card, sum, sw } of cards) {
@@ -324,6 +334,7 @@ function update() {
   clearTimeout(timer);
   timer = setTimeout(rebuild, 60);
 }
+const qrAuto = p => p.textLayout !== 'manual' && [p.t1Text, p.t2Text, p.t3Text].some(t => (t || '').trim());
 function qOf(p) {
   const q = { ...p, radii: [p.rTR, p.rTL, p.rBL, p.rBR], magCount: +p.magCount };
   if (!p.perCorner) q.radii = [p.radiusAll, p.radiusAll, p.radiusAll, p.radiusAll];
