@@ -6,7 +6,7 @@ const DEFAULTS = {
   ssid: 'Mein-WLAN', password: 'geheimes-passwort', enc: 'WPA', hidden: false, ecc: 'M',
   type: 'rrect', width: 60, height: 60, exponent: 4,
   radiusAll: 8, perCorner: false, rTR: 8, rTL: 8, rBL: 8, rBR: 8,
-  baseThickness: 3, qrHeight: 0.8, margin: 3, quiet: 2, autoSize: true, moduleSize: 1.0,
+  baseThickness: 3, qrHeight: 0.8, margin: 3, quiet: 2, autoSize: true, moduleSize: 1.0, qrX: 0, qrY: 0,
   magnet: true, magCount: 1, magDiameter: 10, magTolerance: 0.2, magDepth: 2.2, magSpacingX: 30, magSpacingY: 30,
   nfc: false, nfcMode: 'back', nfcShape: 'round', nfcDiameter: 25, nfcWidth: 38, nfcHeight: 22, nfcRadius: 2, nfcRot: 0,
   nfcThickness: 0.6, nfcTolerance: 0.3, nfcFloor: 0.8, nfcX: 0, nfcY: 0, xray: false,
@@ -55,8 +55,13 @@ const SECTIONS = [
       ['rBR', 'num', 'unten rechts', 0, 40, 0.5, p => p.type === 'rrect' && p.perCorner],
     ] },
   { id: 'qr', title: 'QR-Code', color: '#111827', open: false,
-    sum: p => `Korrektur ${p.ecc} · ${p.autoSize ? 'automatisch groß' : p.moduleSize + ' mm Module'} · ${p.qrHeight} mm hoch`,
+    sum: p => `${p.qrX || p.qrY ? `versetzt ${p.qrX}/${p.qrY} mm · ` : 'mittig · '}Korrektur ${p.ecc} · ${p.autoSize ? 'automatisch groß' : p.moduleSize + ' mm Module'} · ${p.qrHeight} mm hoch`,
     rows: [
+      ['-', 'sub', 'Position auf der Platte'],
+      ['qrX', 'num', 'Verschieben links ◂ ▸ rechts (mm)', -75, 75, 0.5],
+      ['qrY', 'num', 'Verschieben unten ▾ ▴ oben (mm)', -75, 75, 0.5],
+      ['qrCenter', 'btns', '', [['◂ Links', p => { p.qrX = -Math.max(0, (p.type === 'circle' ? p.width : p.width) / 4); }], ['Mitte', p => { p.qrX = 0; p.qrY = 0; }], ['Rechts ▸', p => { p.qrX = Math.max(0, p.width / 4); }]]],
+      ['-', 'sub', 'Größe & Aufbau'],
       ['qrHeight', 'num', 'Höhe der Module (mm)', 0.2, 3, 0.1],
       ['margin', 'num', 'Abstand zum Rand (mm)', 0, 15, 0.5],
       ['quiet', 'num', 'Ruhezone (Module)', 1, 6, 1],
@@ -154,6 +159,12 @@ for (const s of SECTIONS) {
 
   for (const f of s.rows) {
     const [key, kind, label] = f;
+    if (kind === 'btns') {
+      const bar = el('div', { class: 'presets', style: 'margin:6px 0' });
+      f[3].forEach(([name, fn]) => { const b = el('button', { type: 'button' }, name); b.onclick = () => { fn(P); afterChange(); }; bar.append(b); });
+      rows.push({ key, kind, input: null, row: bar, showFn: null });
+      inner.append(bar); continue;
+    }
     if (kind === 'sub') {
       const r = el('h3', {}, label);
       rows.push({ key, kind, input: null, row: r, showFn: f[3] });
@@ -203,7 +214,7 @@ function syncUI() {
   for (const { key, kind, input, row, showFn } of rows) {
     if (kind === 'num') { input.num.value = P[key]; input.rng.value = P[key]; }
     else if (kind === 'bool') input.checked = !!P[key];
-    else if (kind !== 'sub') input.value = P[key];
+    else if (kind !== 'sub' && kind !== 'btns') input.value = P[key];
     row.style.display = !showFn || showFn(P) ? '' : 'none';
   }
   for (const { s, card, sum, sw } of cards) {
@@ -245,7 +256,7 @@ addEventListener('resize', resize);
 (function loop() { controls.update(); renderer.render(scene, camera); requestAnimationFrame(loop); })();
 
 /* ---------- Update ---------- */
-let model = null, timer = null, firstFit = true;
+let model = null, timer = null, firstFit = true, lastDim = '', lastD = 0;
 function update() {
   clearTimeout(timer);
   timer = setTimeout(rebuild, 60);
@@ -273,7 +284,12 @@ function rebuild() {
   if (model.nfc && model.nfc.mode === 'embedded') info.innerHTML += `<br>NFC: Druck <b>bei Z = ${model.nfc.z1.toFixed(2)} mm pausieren</b> (Hohlraum ${model.nfc.z0.toFixed(2)}–${model.nfc.z1.toFixed(2)} mm), Tag einlegen, fortsetzen.`;
   warn.style.display = model.warnings.length ? 'block' : 'none';
   warn.innerHTML = model.warnings.map(w => '⚠ ' + w).join('<br>');
+  const dim = P.width + 'x' + (P.type === 'circle' ? P.width : P.height);
+  const dmax = Math.max(P.width, P.type === 'circle' ? P.width : P.height);
   if (firstFit) { frame(); firstFit = false; }
+  else if (dim !== lastDim && lastD) camera.position.sub(controls.target).multiplyScalar(dmax / lastD).add(controls.target);
+  lastD = dmax;
+  lastDim = dim;
 }
 function frame() {
   const d = Math.max(P.width, P.height || P.width);

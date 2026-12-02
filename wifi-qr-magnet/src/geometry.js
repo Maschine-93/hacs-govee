@@ -96,13 +96,15 @@ export function makeQR(text, ecc) {
   return { n, grid };
 }
 
+const corners = (p, hs) => { const x = p.qrX || 0, y = p.qrY || 0; return [[x + hs, y + hs], [x - hs, y + hs], [x - hs, y - hs], [x + hs, y - hs]]; };
+
 /** Größte Modulgröße, bei der das QR inkl. Ruhezone mit Randabstand in den Umriss passt. */
 export function fitModuleSize(p, n) {
   const poly = outline(p, p.margin);
   if (!poly.length) return 0.1;
   const fits = ms => {
     const hs = ((n + 2 * p.quiet) * ms) / 2;
-    return [[hs, hs], [-hs, hs], [-hs, -hs], [hs, -hs]].every(c => pointInPoly(c, poly));
+    return corners(p, hs).every(c => pointInPoly(c, poly));
   };
   let lo = 0.05, hi = 5;
   if (!fits(lo)) return lo;
@@ -177,7 +179,7 @@ export function build(p) {
   // Passt das QR?
   const poly = outline(p, p.margin);
   const hs = total / 2;
-  if (!poly.length || ![[hs, hs], [-hs, hs], [-hs, -hs], [hs, -hs]].every(c => pointInPoly(c, poly)))
+  if (!poly.length || !corners(p, hs).every(c => pointInPoly(c, poly)))
     warnings.push('QR-Code ragt über den Rand – Modulgröße verkleinern, Form vergrößern oder Randabstand senken.');
   if (ms < 0.8) warnings.push(`Module sind nur ${ms.toFixed(2)} mm groß – mit 0,4-mm-Düse schwer druckbar/scanbar. Form größer oder weniger Text/ECC „L“ wählen.`);
 
@@ -270,7 +272,7 @@ export function build(p) {
   }
   const off = (qr.n * ms) / 2;
   const qrParts = boxes.map(([r0, r1, c0, c1]) =>
-    boxSoup(c0 * ms - off, off - (r1 + 1) * ms, baseT, (c1 + 1) * ms - off, off - r0 * ms, baseT + p.qrHeight));
+    boxSoup(c0 * ms - off + (p.qrX || 0), off - (r1 + 1) * ms + (p.qrY || 0), baseT, (c1 + 1) * ms - off + (p.qrX || 0), off - r0 * ms + (p.qrY || 0), baseT + p.qrHeight));
   const qrSoup = concat(qrParts);
 
   return { base, qr: qrSoup, nfcSoup, nfc, info: { n: qr.n, ms, auto, total, text, modules: boxes.length }, warnings };
