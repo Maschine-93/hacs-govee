@@ -234,13 +234,13 @@ export function placeQR(p, mode, obstacle = null) {
   let ms = p.moduleSize;
   if (p.autoSize) {
     let lo = 0.05, hi = Math.min(5, fitModuleSize({ ...p, qrX: 0, qrY: 0 }, n, { ...ctx, tq: null, limitTop: Infinity, obstacle: null }) + 0.01);
-    if (!exist(hsOf(lo))) return { qrX: 0, qrY: 0 };
+    if (!exist(hsOf(lo))) return { qrX: 0, qrY: 0, ms: 0.05 };
     for (let k = 0; k < 20; k++) { const mid = (lo + hi) / 2; if (exist(hsOf(mid))) lo = mid; else hi = mid; }
     ms = Math.floor(lo * 100) / 100;
   }
   const hs = hsOf(ms);
   const feas = xsAll.map(x => ({ x, r: feasibleY(p, hs, ctx, x) })).filter(f => f.r);
-  if (!feas.length) return { qrX: 0, qrY: 0 };
+  if (!feas.length) return { qrX: 0, qrY: 0, ms: 0.05 };
   const round = v => Math.round(v * 100) / 100;
   const byX = (a, b) => a.x - b.x;
   let pick;
@@ -248,14 +248,14 @@ export function placeQR(p, mode, obstacle = null) {
   else if (mode === 'right') pick = [...feas].sort(byX).at(-1);
   else pick = [...feas].sort((a, b) => Math.abs(a.x) - Math.abs(b.x))[0];
   const { x: px, r } = pick;
-  if (mode === 'top') return { qrX: round(px), qrY: round(r.hi) };
-  if (mode === 'bottom') return { qrX: round(px), qrY: round(r.lo) };
+  if (mode === 'top') return { qrX: round(px), qrY: round(r.hi), ms };
+  if (mode === 'bottom') return { qrX: round(px), qrY: round(r.lo), ms };
   const y0 = (r.lo + r.hi) / 2;
-  if (mode === 'center') return { qrX: round(px), qrY: round(y0) };
+  if (mode === 'center') return { qrX: round(px), qrY: round(y0), ms };
   const dir = mode === 'left' ? -1 : 1;
   let lo = 0, hi = p.width;
   for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (qrOk({ ...p, qrX: px + dir * mid, qrY: y0 }, hs, ctx)) lo = mid; else hi = mid; }
-  return { qrX: round(px + dir * lo - dir * 0.005), qrY: round(y0) };
+  return { qrX: round(px + dir * lo - dir * 0.005), qrY: round(y0), ms };
 }
 
 /** Rechteck, das Tag + Symbol + Text des NFC-Blocks belegt (für Kollisionsvermeidung). */
@@ -373,7 +373,31 @@ function contactlessSymbol(size) {
   return { shapes: scaled, w: (x1 - x0) * k, h: (y1 - y0) * k, cx: ((x0 + x1) / 2) * k, cy: ((y0 + y1) / 2) * k };
 }
 
+/** Automatische Anordnung: Quer → QR links / NFC rechts, Hochkant bzw. rund → QR oben / NFC unten. */
+export function autoLayout(p) {
+  if (!p.nfc) return { ...placeQR(p, 'center'), nfcX: p.nfcX || 0, nfcY: p.nfcY || 0 };
+  const vertical = p.type === 'circle' || p.height >= p.width;
+  const q = { ...p, nfcX: 0, nfcY: 0 };
+  if (vertical) q.nfcY = nfcShiftToEdge(q, -1, 'y'); else q.nfcX = nfcShiftToEdge(q, 1, 'x');
+  const pos = placeQR(q, vertical ? 'top' : 'left', nfcBlock(q));
+  return { ...pos, nfcX: q.nfcX, nfcY: q.nfcY };
+}
+
+/** Kleinste Platte (gleiches Seitenverhältnis), bei der der QR-Code mindestens targetMs große Module bekommt. */
+export function fitPlateSize(p, targetMs = 1.0, maxSide = 220) {
+  const ratio = p.height / p.width;
+  const msAt = w => autoLayout({ ...p, width: w, height: p.type === 'circle' ? w : w * ratio, layoutAuto: true }).ms;
+  let lo = p.width, hi = Math.min(maxSide, Math.max(p.width, p.height || p.width) * 3);
+  if (msAt(lo) >= targetMs) return { width: p.width, height: p.height, ms: msAt(lo) };
+  if (msAt(hi) < targetMs) return null;
+  for (let i = 0; i < 9; i++) { const mid = (lo + hi) / 2; if (msAt(mid) >= targetMs) hi = mid; else lo = mid; }
+  const w = Math.ceil(hi);
+  return { width: w, height: p.type === 'circle' ? w : Math.round(w * ratio), ms: msAt(w) };
+}
+
 export function build(p) {
+  const layout = p.layoutAuto ? autoLayout(p) : null;
+  if (layout) p = { ...p, ...layout };
   const warnings = [];
   const text = wifiString(p);
   const qr = makeQR(text, p.ecc);
@@ -384,7 +408,8 @@ export function build(p) {
   const hs = total / 2 + frameExtra(p);
   const grp = qrGroup(p, hs, ctx.tq);
   const qx = grp.sqX, qy = grp.sqY;
-  if (!qrOk(p, hs, ctx))
+  if (!qrOk(p, hs, ctx) && ms <= 0.06) warnings.push('Zu viele Elemente für diese Plattengröße – Platte vergrößern, Schrift verkleinern oder Texte/Symbol weglassen.');
+  else if (!qrOk(p, hs, ctx))
     warnings.push(ctx.tq || ctx.th ? 'QR-Code samt Text passt nicht auf die Platte bzw. kollidiert mit der Überschrift – verkleinern, verschieben oder Platte vergrößern.' : 'QR-Code ragt über den Rand – Modulgröße verkleinern, Form vergrößern oder Randabstand senken.');
   if (ms < 0.8) warnings.push(`Module sind nur ${ms.toFixed(2)} mm groß – mit 0,4-mm-Düse schwer druckbar/scanbar. Form größer oder weniger Text/ECC „L“ wählen.`);
 
@@ -536,7 +561,7 @@ export function build(p) {
   }
   const textSoup = concat(textParts);
 
-  return { base, qr: qrSoup, frameSoup, textSoup, nfcSoup, nfc, info: { n: qr.n, ms, auto, total, text, modules: boxes.length }, warnings };
+  return { base, qr: qrSoup, frameSoup, textSoup, nfcSoup, nfc, info: { n: qr.n, ms, auto, total, text, modules: boxes.length, layout: { qrX: p.qrX, qrY: p.qrY, nfcX: p.nfcX, nfcY: p.nfcY } }, warnings };
 }
 
 /* ---------- Export ---------- */

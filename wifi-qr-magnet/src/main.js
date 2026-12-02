@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { build, placeQR, nfcShiftToEdge, nfcBlock, toBinarySTL, to3MF } from './geometry.js';
+import { build, placeQR, fitPlateSize, nfcShiftToEdge, nfcBlock, toBinarySTL, to3MF } from './geometry.js';
 import { FONTS, setCustomFont, customName } from './fonts.js';
 
 const DEFAULTS = {
-  showSsid: false, showPass: false, wSize: 3.5, wFont: 'interBold', ssid: 'Mein-WLAN', password: 'geheimes-passwort', enc: 'WPA', hidden: false, ecc: 'M',
+  showSsid: false, showPass: false, wSize: 3.5, wFont: 'interBold', layoutAuto: true, ssid: 'Mein-WLAN', password: 'geheimes-passwort', enc: 'WPA', hidden: false, ecc: 'M',
   type: 'rrect', width: 60, height: 60, exponent: 4,
   radiusAll: 8, perCorner: false, rTR: 8, rTL: 8, rBL: 8, rBR: 8,
   baseThickness: 3, qrHeight: 0.8, margin: 3, quiet: 2, autoSize: true, moduleSize: 1.0, qrX: 0, qrY: 0,
@@ -61,9 +61,10 @@ const SECTIONS = [
     rows: [
       ['type', ['rrect', 'ellipse', 'circle', 'superellipse'], 'Grundform', { rrect: 'Rechteck (Ecken einstellbar)', ellipse: 'Oval', circle: 'Kreis', superellipse: 'Superellipse' }],
       ['orient', 'orient', 'Ausrichtung', null, p => p.type !== 'circle'],
-      ['width', 'num', 'Breite / Durchmesser (mm)', 20, 150, 1],
-      ['height', 'num', 'Höhe (mm)', 20, 150, 1, p => p.type !== 'circle'],
+      ['width', 'num', 'Breite / Durchmesser (mm)', 20, 220, 1],
+      ['height', 'num', 'Höhe (mm)', 20, 220, 1, p => p.type !== 'circle'],
       ['baseThickness', 'num', 'Dicke der Platte (mm)', 1, 10, 0.1],
+      ['fitPlate', 'btns', '', [['Platte passend vergrößern (QR-Module ≥ 1 mm)', p => { const r = fitPlateSize(qOf(p), 1.0); if (!r) return 'Passt auch bei 220 mm nicht – weniger Text/Symbol'; Object.assign(p, { width: r.width, height: r.height }); return r.width === p.width && r.ms ? `Größe: ${r.width} × ${r.height} mm` : null; }]], null],
       ['exponent', 'num', 'Exponent (2 = Oval, hoch = eckig)', 2, 12, 0.1, p => p.type === 'superellipse'],
       ['-', 'sub', 'Ecken', p => p.type === 'rrect'],
       ['radiusAll', 'num', 'Eckenradius (mm, 0 = eckig)', 0, 40, 0.5, p => p.type === 'rrect' && !p.perCorner],
@@ -76,11 +77,13 @@ const SECTIONS = [
   { id: 'qr', title: 'QR-Code', color: '#111827', open: false,
     sum: p => `${p.qrX || p.qrY ? `versetzt ${p.qrX}/${p.qrY} mm · ` : 'mittig · '}Korrektur ${p.ecc} · ${p.autoSize ? 'automatisch groß' : p.moduleSize + ' mm Module'} · ${p.qrHeight} mm hoch`,
     rows: [
-      ['-', 'sub', 'Position auf der Platte (QR + Rahmen + Text zusammen)'],
-      ['qrX', 'num', 'Verschieben links ◂ ▸ rechts (mm)', -75, 75, 0.5],
-      ['qrY', 'num', 'Verschieben unten ▾ ▴ oben (mm)', -75, 75, 0.5],
-      ['qrCenter', 'btns', '', [['◂ Links (max. Größe)', p => Object.assign(p, placeQR(qOf(p), 'left'))], ['Mitte', p => Object.assign(p, placeQR(qOf(p), 'center'))], ['Rechts (max. Größe) ▸', p => Object.assign(p, placeQR(qOf(p), 'right'))]], null],
-      ['qrCenterY', 'btns', '', [['▴ Oben (max. Größe)', p => Object.assign(p, placeQR(qOf(p), 'top'))], ['▾ Unten (max. Größe)', p => Object.assign(p, placeQR(qOf(p), 'bottom'))]], null],
+      ['-', 'sub', 'Position auf der Platte'],
+      ['layoutAuto', 'bool', 'Anordnung automatisch (QR-Code, NFC-Tag, Texte)'],
+      ['qrAutoNote', 'note', 'Quer: QR links, NFC rechts. Hochkant/rund: QR oben, NFC unten. QR-Code so groß wie möglich. Zum Selbstverschieben das Häkchen entfernen.', null, p => p.layoutAuto],
+      ['qrX', 'num', 'Verschieben links ◂ ▸ rechts (mm)', -75, 75, 0.5, p => !p.layoutAuto],
+      ['qrY', 'num', 'Verschieben unten ▾ ▴ oben (mm)', -75, 75, 0.5, p => !p.layoutAuto],
+      ['qrCenter', 'btns', '', [['◂ Links (max. Größe)', p => Object.assign(p, placeQR(qOf(p), 'left'))], ['Mitte', p => Object.assign(p, placeQR(qOf(p), 'center'))], ['Rechts (max. Größe) ▸', p => Object.assign(p, placeQR(qOf(p), 'right'))]], p => !p.layoutAuto],
+      ['qrCenterY', 'btns', '', [['▴ Oben (max. Größe)', p => Object.assign(p, placeQR(qOf(p), 'top'))], ['▾ Unten (max. Größe)', p => Object.assign(p, placeQR(qOf(p), 'bottom'))]], p => !p.layoutAuto],
       ['-', 'sub', 'Größe & Aufbau'],
       ['qrHeight', 'num', 'Höhe der Module (mm)', 0.2, 3, 0.1],
       ['margin', 'num', 'Abstand zum Rand (mm)', 0, 15, 0.5],
@@ -144,9 +147,10 @@ const SECTIONS = [
       ['nfcTolerance', 'num', 'Spiel (mm)', 0, 1, 0.05],
       ['nfcFloor', 'num', 'Bodenschicht unter dem Tag (mm)', 0.4, 4, 0.1, p => p.nfcMode === 'embedded'],
       ['-', 'sub', 'Position auf der Platte'],
-      ['nfcX', 'num', 'X – links/rechts (mm)', -75, 75, 0.5],
-      ['nfcBtns', 'btns', '', [['◂ Links (Rand)', p => { p.nfcX = nfcShiftToEdge(qOf(p), -1); }], ['Mitte', p => { p.nfcX = 0; }], ['Rechts (Rand) ▸', p => { p.nfcX = nfcShiftToEdge(qOf(p), 1); }]], null],
-      ['nfcY', 'num', 'Y – unten/oben (mm)', -75, 75, 0.5],
+      ['layoutAuto', 'bool', 'Anordnung automatisch (QR-Code, NFC-Tag, Texte)'],
+      ['nfcX', 'num', 'X – links/rechts (mm)', -75, 75, 0.5, p => !p.layoutAuto],
+      ['nfcBtns', 'btns', '', [['◂ Links (Rand)', p => { p.nfcX = nfcShiftToEdge(qOf(p), -1); }], ['Mitte', p => { p.nfcX = 0; }], ['Rechts (Rand) ▸', p => { p.nfcX = nfcShiftToEdge(qOf(p), 1); }]], p => !p.layoutAuto],
+      ['nfcY', 'num', 'Y – unten/oben (mm)', -75, 75, 0.5, p => !p.layoutAuto],
       ['-', 'sub', 'Symbol auf der Oberfläche'],
       ['nfcSymbol', 'bool', 'NFC-Symbol über dem Tag anbringen'],
       ['nfcSymSize', 'num', 'Symbolgröße (mm)', 5, 40, 0.5, p => p.nfcSymbol],
@@ -232,7 +236,14 @@ for (const s of SECTIONS) {
     }
     if (kind === 'btns') {
       const bar = el('div', { class: 'presets', style: 'margin:6px 0' });
-      f[3].forEach(([name, fn]) => { const b = el('button', { type: 'button' }, name); b.onclick = () => { fn(P); afterChange(); }; bar.append(b); });
+      f[3].forEach(([name, fn]) => {
+        const b = el('button', { type: 'button' }, name);
+        b.onclick = () => {
+          b.textContent = 'rechne …'; b.disabled = true;
+          setTimeout(() => { const m = fn(P); b.disabled = false; b.textContent = typeof m === 'string' ? m : name; if (typeof m === 'string') setTimeout(() => { b.textContent = name; }, 4000); afterChange(); }, 30);
+        };
+        bar.append(b);
+      });
       rows.push({ key, kind, input: null, row: bar, showFn: f[4] });
       inner.append(bar); continue;
     }
@@ -264,12 +275,12 @@ for (const s of SECTIONS) {
     if (kind === 'text') {
       showFn = f[4];
       input = el('input', { type: 'text', autocomplete: 'off', spellcheck: 'false' });
-      input.oninput = () => { P[key] = input.value; updateSummaries(); update(); };
+      input.oninput = () => { P[key] = input.value; updateSummaries(); update(300); };
       row.append(el('span', {}, label), input);
     } else if (kind === 'bool') {
       showFn = f[3];
       input = el('input', { type: 'checkbox' });
-      input.onchange = () => { P[key] = input.checked; if (key === 'perCorner' && !input.checked) P.rTL = P.rTR = P.rBL = P.rBR = P.radiusAll; afterChange(); };
+      input.onchange = () => { P[key] = input.checked; if (key === 'layoutAuto' && !input.checked && lastLayout) Object.assign(P, lastLayout); if (key === 'perCorner' && !input.checked) P.rTL = P.rTR = P.rBL = P.rBR = P.radiusAll; afterChange(); };
       row.classList.add('check'); row.append(input, el('span', {}, label));
     } else if (kind === 'color') {
       input = el('input', { type: 'color' });
@@ -385,9 +396,9 @@ addEventListener('resize', resize);
 
 /* ---------- Update ---------- */
 let model = null, timer = null, firstFit = true, lastDim = '', lastD = 0;
-function update() {
+function update(delay = 60) {
   clearTimeout(timer);
-  timer = setTimeout(rebuild, 60);
+  timer = setTimeout(rebuild, delay);
 }
 // Quer ↔ Hochkant: Seiten tauschen und alle Positionen mit drehen
 function setOrientation(portrait) {
@@ -400,7 +411,8 @@ function setOrientation(portrait) {
   if (portrait) { P.rTR = c.tl; P.rBR = c.tr; P.rBL = c.br; P.rTL = c.bl; }
   else { P.rTL = c.tr; P.rTR = c.br; P.rBR = c.bl; P.rBL = c.tl; }
   // Sinnvolle Neuanordnung: Quer → QR links / NFC rechts, Hochkant → QR oben / NFC unten
-  if (P.nfc) {
+  if (P.layoutAuto) { /* wird bei jedem Neuaufbau automatisch angeordnet */ }
+  else if (P.nfc) {
     if (portrait) P.nfcY = nfcShiftToEdge(qOf(P), -1, 'y'); else P.nfcX = nfcShiftToEdge(qOf(P), 1, 'x');
     Object.assign(P, placeQR(qOf(P), portrait ? 'top' : 'left', nfcBlock(qOf(P))));
   } else Object.assign(P, placeQR(qOf(P), 'center'));
@@ -412,6 +424,7 @@ function qOf(p) {
   return q;
 }
 let bedKey = '';
+let lastLayout = null;
 function rebuild() {
   try { localStorage.setItem('wqm', JSON.stringify({ ...P, xray: false })); } catch {}
   const q = qOf(P);
@@ -432,6 +445,7 @@ function rebuild() {
   } else if (P.nfc && P.nfcMode === 'back') meshes.push(makeMesh(model.nfcSoup, '#18c5d8'));
   meshes.forEach(m => scene.add(m));
   if (bedKey !== P.bed + P.bedSurface) { bedKey = P.bed + P.bedSurface; setBed(); }
+  lastLayout = model.info.layout;
   const i = model.info;
   info.innerHTML = `QR: ${i.n}×${i.n} Module · Modulgröße <b>${i.ms.toFixed(2)} mm</b> · QR-Fläche ${i.total.toFixed(1)} mm · ${i.modules} Quader`;
   if (model.nfc && model.nfc.mode === 'embedded') info.innerHTML += `<br>NFC: Druck <b>bei Z = ${model.nfc.z1.toFixed(2)} mm pausieren</b> (Hohlraum ${model.nfc.z0.toFixed(2)}–${model.nfc.z1.toFixed(2)} mm), Tag einlegen, fortsetzen.`;
