@@ -352,9 +352,9 @@ export function magnetCenters(p) {
   if (!p.magnet) return [];
   const dx = p.magSpacingX / 2, dy = p.magSpacingY / 2;
   const ox = p.magOffX || 0, oy = p.magOffY || 0;
-  if (p.magCount === 1) return [[ox, oy]];
-  if (p.magCount === 2) return [[-dx, 0], [dx, 0]];
-  return [[-dx, -dy], [dx, -dy], [dx, dy], [-dx, dy]];
+  if (+p.magCount === 1) return [[ox, oy]];
+  if (+p.magCount === 2) return [[-dx + ox, oy], [dx + ox, oy]];
+  return [[-dx + ox, -dy + oy], [dx + ox, -dy + oy], [dx + ox, dy + oy], [-dx + ox, dy + oy]];
 }
 
 /** Generisches „Kontaktlos“-Symbol (Punkt + 3 Wellen), Größe = Breite in mm. Der offizielle NFC-N-Mark ist eine geschützte Marke und wird nicht verwendet. */
@@ -391,13 +391,27 @@ export function autoLayout(p) {
   if (vertical) q.nfcY = nfcShiftToEdge(q, -1, 'y'); else q.nfcX = nfcShiftToEdge(q, 1, 'x');
   const pos = placeQR(q, vertical ? 'top' : 'left', nfcBlock(q));
   const res = { ...pos, nfcX: q.nfcX, nfcY: q.nfcY, magOffX: 0, magOffY: 0 };
-  // Magnet nicht unter den NFC-Tag legen (Metall stört NFC): einzelnen Magneten unter den QR-Code verschieben
-  if (p.magnet && +p.magCount === 1) {
+  // Magnet(en) nicht unter den NFC-Tag legen (Metall stört NFC): Muster so verschieben, dass es passt und Abstand zum Tag hält
+  if (p.magnet) {
     const r = p.magDiameter / 2 + p.magTolerance + 1, poly = outline(p, 0);
-    const near = (x, y) => Math.hypot(Math.max(Math.abs(x - q.nfcX) - (p.nfcShape === 'round' ? p.nfcDiameter : p.nfcWidth) / 2, 0), Math.max(Math.abs(y - q.nfcY) - (p.nfcShape === 'round' ? p.nfcDiameter : p.nfcHeight) / 2, 0)) < r + 2;
-    const fits = (x, y) => Array.from({ length: 16 }, (_, i) => [x + r * Math.cos(i * 0.3927), y + r * Math.sin(i * 0.3927)]).every(c => pointInPoly(c, poly));
-    const cands = [[pos.qrX, pos.qrY], [pos.qrX / 2, pos.qrY / 2], [-q.nfcX, -q.nfcY], [-q.nfcX / 2, -q.nfcY / 2]];
-    if (near(0, 0)) { const c = cands.find(([x, y]) => fits(x, y) && !near(x, y)); if (c) { res.magOffX = Math.round(c[0] * 100) / 100; res.magOffY = Math.round(c[1] * 100) / 100; } }
+    const swap = p.nfcShape === 'rect' && +p.nfcRot === 90;
+    const tw = (p.nfcShape === 'round' ? p.nfcDiameter : (swap ? p.nfcHeight : p.nfcWidth)) + p.nfcTolerance;
+    const th = (p.nfcShape === 'round' ? p.nfcDiameter : (swap ? p.nfcWidth : p.nfcHeight)) + p.nfcTolerance;
+    const base = magnetCenters({ ...p, magCount: +p.magCount, magOffX: 0, magOffY: 0 });
+    const near = (x, y) => Math.hypot(Math.max(Math.abs(x - q.nfcX) - tw / 2, 0), Math.max(Math.abs(y - q.nfcY) - th / 2, 0)) < r + 3;
+    const good = (ox, oy) => base.every(([bx, by]) => {
+      const x = bx + ox, y = by + oy;
+      return !near(x, y) && Array.from({ length: 12 }, (_, i) => [x + r * Math.cos(i * 0.5236), y + r * Math.sin(i * 0.5236)]).every(c => pointInPoly(c, poly));
+    });
+    if (!good(0, 0)) {
+      const R = Math.max(p.width, p.height || p.width) / 2;
+      let best = null;
+      for (let ox = -R; ox <= R; ox += 2) for (let oy = -R; oy <= R; oy += 2) {
+        const d = Math.hypot(ox, oy);
+        if ((!best || d < best.d) && good(ox, oy)) best = { ox, oy, d };
+      }
+      if (best) { res.magOffX = best.ox; res.magOffY = best.oy; }
+    }
   }
   return res;  // pos.ok === false → Platte zu klein
 }
