@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import qrcode from 'qrcode-generator';
 import { zipSync, strToU8 } from 'fflate';
+import { getFont, textShapes } from './fonts.js';
 
 qrcode.stringToBytes = s => Array.from(new TextEncoder().encode(s));
 
@@ -96,6 +97,7 @@ export function makeQR(text, ecc) {
   return { n, grid };
 }
 
+const frameExtra = p => (p.frame ? p.frameGap + p.frameW : 0);
 const corners = (p, hs) => { const x = p.qrX || 0, y = p.qrY || 0; return [[x + hs, y + hs], [x - hs, y + hs], [x - hs, y - hs], [x + hs, y - hs]]; };
 
 /** Größte Modulgröße, bei der das QR inkl. Ruhezone mit Randabstand in den Umriss passt. */
@@ -103,7 +105,7 @@ export function fitModuleSize(p, n) {
   const poly = outline(p, p.margin);
   if (!poly.length) return 0.1;
   const fits = ms => {
-    const hs = ((n + 2 * p.quiet) * ms) / 2;
+    const hs = ((n + 2 * p.quiet) * ms) / 2 + frameExtra(p);
     return corners(p, hs).every(c => pointInPoly(c, poly));
   };
   let lo = 0.05, hi = 5;
@@ -116,14 +118,14 @@ export function fitModuleSize(p, n) {
 }
 
 /** Schiebt das QR bei gleichbleibender (maximaler) Größe so weit wie möglich nach links (-1) oder rechts (+1). */
-export function shiftToEdge(p, dir) {
+export function shiftToEdge(p, dir, axis = 'x') {
   const n = makeQR(wifiString(p), p.ecc).n;
-  const ms = p.autoSize ? fitModuleSize({ ...p, qrX: 0 }, n) : p.moduleSize;
+  const ms = p.autoSize ? fitModuleSize({ ...p, qrX: 0, qrY: 0, ...(axis === 'x' ? { qrY: p.qrY || 0 } : { qrX: p.qrX || 0 }) }, n) : p.moduleSize;
   const poly = outline(p, p.margin);
-  const hs = ((n + 2 * p.quiet) * ms) / 2;
-  const fits = x => corners({ qrX: x, qrY: p.qrY || 0 }, hs).every(c => pointInPoly(c, poly));
+  const hs = ((n + 2 * p.quiet) * ms) / 2 + frameExtra(p);
+  const fits = x => corners(axis === 'x' ? { qrX: x, qrY: p.qrY || 0 } : { qrX: p.qrX || 0, qrY: x }, hs).every(c => pointInPoly(c, poly));
   if (!poly.length || !fits(0)) return 0;
-  let lo = 0, hi = p.width;
+  let lo = 0, hi = Math.max(p.width, p.height || p.width);
   for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; }
   return dir * Math.floor(lo * 100) / 100;
 }
@@ -191,7 +193,7 @@ export function build(p) {
 
   // Passt das QR?
   const poly = outline(p, p.margin);
-  const hs = total / 2;
+  const hs = total / 2 + frameExtra(p);
   if (!poly.length || !corners(p, hs).every(c => pointInPoly(c, poly)))
     warnings.push('QR-Code ragt über den Rand – Modulgröße verkleinern, Form vergrößern oder Randabstand senken.');
   if (ms < 0.8) warnings.push(`Module sind nur ${ms.toFixed(2)} mm groß – mit 0,4-mm-Düse schwer druckbar/scanbar. Form größer oder weniger Text/ECC „L“ wählen.`);
@@ -288,7 +290,50 @@ export function build(p) {
     boxSoup(c0 * ms - off + (p.qrX || 0), off - (r1 + 1) * ms + (p.qrY || 0), baseT, (c1 + 1) * ms - off + (p.qrX || 0), off - r0 * ms + (p.qrY || 0), baseT + p.qrHeight));
   const qrSoup = concat(qrParts);
 
-  return { base, qr: qrSoup, nfcSoup, nfc, info: { n: qr.n, ms, auto, total, text, modules: boxes.length }, warnings };
+  // Rahmen um den QR-Code
+  let frameSoup = new Float32Array(0);
+  const qx = p.qrX || 0, qy = p.qrY || 0;
+  if (p.frame) {
+    const inW = total + 2 * p.frameGap, outW = inW + 2 * p.frameW;
+    const R = Math.min(p.frameR, outW / 2), r = Math.max(R - p.frameW, 0);
+    const outer = outline({ type: 'rrect', width: outW, height: outW, radii: [R, R, R, R] }, 0);
+    const inner = outline({ type: 'rrect', width: inW, height: inW, radii: [r, r, r, r] }, 0);
+    const sh = new THREE.Shape(outer.map(([x, y]) => new THREE.Vector2(x, y)));
+    const hole = new THREE.Path();
+    inner.forEach(([x, y], k) => (k ? hole.lineTo(x, y) : hole.moveTo(x, y)));
+    hole.closePath();
+    sh.holes.push(hole);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: p.frameH, bevelEnabled: false });
+    g.translate(qx, qy, baseT);
+    frameSoup = soupFromGeometry(g);
+  }
+
+  // Texte
+  const textParts = [];
+  const qrBox = [qx - hs, qy - hs, qx + hs, qy + hs];
+  const outer05 = outline(p, 0.5);
+  for (let i = 1; i <= 3; i++) {
+    const txt = (p[`t${i}Text`] || '').trim();
+    if (!txt) continue;
+    let shapes;
+    try { shapes = textShapes(getFont(p[`t${i}Font`]), txt, p[`t${i}Size`]); } catch (e) { warnings.push(`Text ${i}: Schrift konnte nicht verarbeitet werden (${e.message}).`); continue; }
+    if (!shapes.length) { warnings.push(`Text ${i}: enthält keine druckbaren Zeichen in dieser Schrift.`); continue; }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const sh of shapes) for (const v of sh.getPoints(4)) { x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y); }
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const tx = p[`t${i}X`], ty = p[`t${i}Y`];
+    const bx0 = tx - (x1 - x0) / 2, bx1 = tx + (x1 - x0) / 2, by0 = ty - (y1 - y0) / 2, by1 = ty + (y1 - y0) / 2;
+    if (!outer05.length || ![[bx0, by0], [bx1, by0], [bx1, by1], [bx0, by1]].every(c => pointInPoly(c, outer05)))
+      warnings.push(`Text ${i} ragt über den Rand der Platte.`);
+    if (bx0 < qrBox[2] && bx1 > qrBox[0] && by0 < qrBox[3] && by1 > qrBox[1])
+      warnings.push(`Text ${i} überlappt den QR-Code${p.frame ? ' bzw. den Rahmen' : ''}.`);
+    const g = new THREE.ExtrudeGeometry(shapes, { depth: p.textHeight, bevelEnabled: false, curveSegments: 6 });
+    g.translate(tx - cx, ty - cy, baseT);
+    textParts.push(soupFromGeometry(g));
+  }
+  const textSoup = concat(textParts);
+
+  return { base, qr: qrSoup, frameSoup, textSoup, nfcSoup, nfc, info: { n: qr.n, ms, auto, total, text, modules: boxes.length }, warnings };
 }
 
 /* ---------- Export ---------- */
@@ -330,12 +375,14 @@ function meshXml(soup, id, name, pindex) {
   return `<object id="${id}" name="${name}" type="model" pid="1" pindex="${pindex}"><mesh><vertices>${verts.join('')}</vertices><triangles>${tris.join('')}</triangles></mesh></object>`;
 }
 
-export function to3MF(base, qrSoup, baseColor, qrColor) {
+/** parts: [{name, soup, color}] – leere Teile werden ausgelassen. */
+export function to3MF(parts) {
+  const ps = parts.filter(q => q.soup.length);
   const model = `<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>
-<basematerials id="1"><base name="Basis" displaycolor="${baseColor.toUpperCase()}FF"/><base name="QR" displaycolor="${qrColor.toUpperCase()}FF"/></basematerials>
-${meshXml(base, 2, 'Basis', 0)}${meshXml(qrSoup, 3, 'QR-Code', 1)}
-</resources><build><item objectid="2"/><item objectid="3"/></build></model>`;
+<basematerials id="1">${ps.map(q => `<base name="${q.name}" displaycolor="${q.color.toUpperCase()}FF"/>`).join('')}</basematerials>
+${ps.map((q, i) => meshXml(q.soup, i + 2, q.name, i)).join('')}
+</resources><build>${ps.map((q, i) => `<item objectid="${i + 2}"/>`).join('')}</build></model>`;
   const files = {
     '[Content_Types].xml': strToU8('<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'),
     '_rels/.rels': strToU8('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'),

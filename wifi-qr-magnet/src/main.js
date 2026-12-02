@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { build, shiftToEdge, toBinarySTL, to3MF } from './geometry.js';
+import { FONTS, setCustomFont, customName } from './fonts.js';
 
 const DEFAULTS = {
   ssid: 'Mein-WLAN', password: 'geheimes-passwort', enc: 'WPA', hidden: false, ecc: 'M',
@@ -10,6 +11,12 @@ const DEFAULTS = {
   magnet: true, magCount: 1, magDiameter: 10, magTolerance: 0.2, magDepth: 2.2, magSpacingX: 30, magSpacingY: 30,
   nfc: false, nfcMode: 'back', nfcShape: 'round', nfcDiameter: 25, nfcWidth: 38, nfcHeight: 22, nfcRadius: 2, nfcRot: 0,
   nfcThickness: 0.6, nfcTolerance: 0.3, nfcFloor: 0.8, nfcX: 0, nfcY: 0, xray: false,
+  frame: false, frameW: 1.2, frameGap: 0.5, frameR: 4, frameH: 0.8,
+  textHeight: 0.8,
+  t1Text: '', t1Size: 7, t1Font: 'interBold', t1X: 0, t1Y: -22,
+  t2Text: '', t2Size: 5, t2Font: 'interReg', t2X: 0, t2Y: -30,
+  t3Text: '', t3Size: 5, t3Font: 'interReg', t3X: 0, t3Y: -36,
+  frameColor: '#111111', textColor: '#111111',
   baseColor: '#f4f4f4', qrColor: '#111111',
 };
 const PRESETS = {
@@ -29,6 +36,7 @@ try { Object.assign(P, JSON.parse(localStorage.getItem('wqm') || '{}')); } catch
 const $ = id => document.getElementById(id);
 // Abschnitte: Titel, Farbpunkt, optionaler Ein/Aus-Schalter (toggle), Kurzinfo (sum), Zeilen.
 // Zeilen: [key, kind, label, ...] oder ['-', 'sub', 'Zwischenüberschrift']
+const FONT_NAMES = Object.fromEntries(Object.entries(FONTS).map(([k, v]) => [k, v.name]));
 const SECTIONS = [
   { id: 'wifi', title: 'WLAN-Zugang', color: '#3b82f6', open: true,
     sum: p => `${p.ssid || '–'} · ${{ WPA: 'WPA', WEP: 'WEP', nopass: 'offen' }[p.enc]}`,
@@ -61,6 +69,7 @@ const SECTIONS = [
       ['qrX', 'num', 'Verschieben links ◂ ▸ rechts (mm)', -75, 75, 0.5],
       ['qrY', 'num', 'Verschieben unten ▾ ▴ oben (mm)', -75, 75, 0.5],
       ['qrCenter', 'btns', '', [['◂ Links (max. Größe)', p => { p.qrX = shiftToEdge(qOf(p), -1); }], ['Mitte', p => { p.qrX = 0; p.qrY = 0; }], ['Rechts (max. Größe) ▸', p => { p.qrX = shiftToEdge(qOf(p), 1); }]]],
+      ['qrCenterY', 'btns', '', [['▴ Oben (max. Größe)', p => { p.qrY = shiftToEdge(qOf(p), 1, 'y'); }], ['▾ Unten (max. Größe)', p => { p.qrY = shiftToEdge(qOf(p), -1, 'y'); }]]],
       ['-', 'sub', 'Größe & Aufbau'],
       ['qrHeight', 'num', 'Höhe der Module (mm)', 0.2, 3, 0.1],
       ['margin', 'num', 'Abstand zum Rand (mm)', 0, 15, 0.5],
@@ -68,6 +77,39 @@ const SECTIONS = [
       ['autoSize', 'bool', 'QR automatisch maximal groß'],
       ['moduleSize', 'num', 'Modulgröße manuell (mm)', 0.4, 3, 0.05, p => !p.autoSize],
       ['ecc', ['L', 'M', 'Q', 'H'], 'Fehlerkorrektur', { L: 'L – kleinstes QR', M: 'M – Standard', Q: 'Q', H: 'H – robust, größer' }],
+    ] },
+  { id: 'frame', title: 'Rahmen um den QR-Code', color: '#6366f1', toggle: 'frame', open: false,
+    sum: p => p.frame ? `${p.frameW} mm breit · ${p.frameH} mm hoch · Radius ${p.frameR} mm` : 'aus',
+    rows: [
+      ['frameW', 'num', 'Linienstärke (mm)', 0.4, 5, 0.1],
+      ['frameGap', 'num', 'Abstand zur Ruhezone (mm)', 0, 6, 0.1],
+      ['frameR', 'num', 'Eckenradius außen (mm)', 0, 20, 0.5],
+      ['frameH', 'num', 'Höhe des Rahmens (mm)', 0.2, 3, 0.1],
+    ] },
+  { id: 'text', title: 'Text', color: '#a855f7', open: false,
+    sum: p => [p.t1Text, p.t2Text, p.t3Text].filter(Boolean).join(' · ') || 'kein Text',
+    rows: [
+      ['textHeight', 'num', 'Texthöhe über der Platte (mm)', 0.2, 3, 0.1],
+      ['-', 'sub', 'Text 1'],
+      ['t1Text', 'text', 'Inhalt (leer = kein Text)'],
+      ['t1Font', Object.keys(FONTS), 'Schriftart', FONT_NAMES, p => !!p.t1Text],
+      ['t1Size', 'num', 'Schriftgröße (mm)', 2, 30, 0.5, p => !!p.t1Text],
+      ['t1X', 'num', 'Position X (mm)', -75, 75, 0.5, p => !!p.t1Text],
+      ['t1Y', 'num', 'Position Y (mm)', -75, 75, 0.5, p => !!p.t1Text],
+      ['-', 'sub', 'Text 2'],
+      ['t2Text', 'text', 'Inhalt (leer = kein Text)'],
+      ['t2Font', Object.keys(FONTS), 'Schriftart', FONT_NAMES, p => !!p.t2Text],
+      ['t2Size', 'num', 'Schriftgröße (mm)', 2, 30, 0.5, p => !!p.t2Text],
+      ['t2X', 'num', 'Position X (mm)', -75, 75, 0.5, p => !!p.t2Text],
+      ['t2Y', 'num', 'Position Y (mm)', -75, 75, 0.5, p => !!p.t2Text],
+      ['-', 'sub', 'Text 3'],
+      ['t3Text', 'text', 'Inhalt (leer = kein Text)'],
+      ['t3Font', Object.keys(FONTS), 'Schriftart', FONT_NAMES, p => !!p.t3Text],
+      ['t3Size', 'num', 'Schriftgröße (mm)', 2, 30, 0.5, p => !!p.t3Text],
+      ['t3X', 'num', 'Position X (mm)', -75, 75, 0.5, p => !!p.t3Text],
+      ['t3Y', 'num', 'Position Y (mm)', -75, 75, 0.5, p => !!p.t3Text],
+      ['-', 'sub', 'Eigene Schrift'],
+      ['customFont', 'file', 'Schriftdatei laden (.ttf / .otf / .woff)'],
     ] },
   { id: 'magnet', title: 'Magnet', color: '#ef4444', toggle: 'magnet', open: false,
     sum: p => p.magnet ? `${p.magCount}× Ø${p.magDiameter} mm, ${p.magDepth} mm tief` : 'aus',
@@ -103,6 +145,8 @@ const SECTIONS = [
     rows: [
       ['baseColor', 'color', 'Platte'],
       ['qrColor', 'color', 'QR-Module'],
+      ['frameColor', 'color', 'Rahmen'],
+      ['textColor', 'color', 'Text'],
     ] },
 ];
 
@@ -165,6 +209,23 @@ for (const s of SECTIONS) {
       rows.push({ key, kind, input: null, row: bar, showFn: null });
       inner.append(bar); continue;
     }
+    if (kind === 'file') {
+      const inp = el('input', { type: 'file', accept: '.ttf,.otf,.woff' });
+      const note = el('div', { class: 'offnote', style: 'display:block' }, 'Hinweis: nur lokal, wird nicht gespeichert.');
+      inp.onchange = async () => {
+        const f = inp.files[0]; if (!f) return;
+        try {
+          setCustomFont(await f.arrayBuffer(), f.name);
+          FONT_NAMES.custom = 'Eigene: ' + f.name;
+          document.querySelectorAll('select').forEach(sel => { if (sel.dataset.fontSel && !sel.querySelector('option[value=custom]')) sel.append(el('option', { value: 'custom' }, FONT_NAMES.custom)); });
+          for (const i of [1, 2, 3]) if (P[`t${i}Text`]) P[`t${i}Font`] = 'custom';
+          afterChange();
+        } catch (e) { note.textContent = 'Schrift konnte nicht gelesen werden: ' + e.message; }
+      };
+      const r = el('div', { class: 'row' }, el('span', {}, label), inp, note);
+      rows.push({ key, kind, input: null, row: r, showFn: null });
+      inner.append(r); continue;
+    }
     if (kind === 'sub') {
       const r = el('h3', {}, label);
       rows.push({ key, kind, input: null, row: r, showFn: f[3] });
@@ -175,7 +236,7 @@ for (const s of SECTIONS) {
     if (kind === 'text') {
       showFn = f[4];
       input = el('input', { type: 'text', autocomplete: 'off', spellcheck: 'false' });
-      input.oninput = () => { P[key] = input.value; update(); };
+      input.oninput = () => { P[key] = input.value; updateSummaries(); update(); };
       row.append(el('span', {}, label), input);
     } else if (kind === 'bool') {
       showFn = f[3];
@@ -198,6 +259,7 @@ for (const s of SECTIONS) {
     } else {
       const names = f[3]; showFn = f[4];
       input = el('select');
+      if (key.endsWith('Font')) input.dataset.fontSel = '1';
       kind.forEach(o => input.append(el('option', { value: o }, names ? names[o] : o)));
       input.onchange = () => { P[key] = key === 'magCount' || key === 'nfcRot' ? +input.value : input.value; afterChange(); };
       row.append(el('span', {}, label), input);
@@ -210,11 +272,12 @@ for (const s of SECTIONS) {
   form.append(card);
 }
 
+function updateSummaries() { for (const { s, sum } of cards) sum.textContent = s.sum(P); }
 function syncUI() {
   for (const { key, kind, input, row, showFn } of rows) {
     if (kind === 'num') { input.num.value = P[key]; input.rng.value = P[key]; }
     else if (kind === 'bool') input.checked = !!P[key];
-    else if (kind !== 'sub' && kind !== 'btns') input.value = P[key];
+    else if (kind !== 'sub' && kind !== 'btns' && kind !== 'file') input.value = P[key];
     row.style.display = !showFn || showFn(P) ? '' : 'none';
   }
   for (const { s, card, sum, sw } of cards) {
@@ -278,6 +341,8 @@ function rebuild() {
   }
   meshes.forEach(m => { scene.remove(m); m.geometry.dispose(); m.material.dispose(); });
   meshes = [makeMesh(model.base, P.baseColor), makeMesh(model.qr, P.qrColor)];
+  if (model.frameSoup.length) meshes.push(makeMesh(model.frameSoup, P.frameColor));
+  if (model.textSoup.length) meshes.push(makeMesh(model.textSoup, P.textColor));
   if (P.nfc && P.xray) {
     meshes[0].material.transparent = true; meshes[0].material.opacity = 0.35; meshes[0].material.depthWrite = false;
     meshes.push(makeMesh(model.nfcSoup, '#18c5d8'));
@@ -310,10 +375,11 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 const slug = () => (P.ssid || 'wlan').replace(/[^a-z0-9]+/gi, '_').slice(0, 24);
-$('dl3mf').onclick = () => model && download(to3MF(model.base, model.qr, P.baseColor, P.qrColor), `wifi-qr-${slug()}.3mf`);
+$('dl3mf').onclick = () => model && download(to3MF([{ name: 'Platte', soup: model.base, color: P.baseColor }, { name: 'QR-Code', soup: model.qr, color: P.qrColor }, { name: 'Rahmen', soup: model.frameSoup, color: P.frameColor }, { name: 'Text', soup: model.textSoup, color: P.textColor }]), `wifi-qr-${slug()}.3mf`);
 $('dlBase').onclick = () => model && download(toBinarySTL(model.base), `wifi-qr-${slug()}-basis.stl`);
+$('dlTxt').onclick = () => model && download(toBinarySTL(model.frameSoup, model.textSoup), `wifi-qr-${slug()}-rahmen-text.stl`);
 $('dlQr').onclick = () => model && download(toBinarySTL(model.qr), `wifi-qr-${slug()}-qr.stl`);
-$('dlAll').onclick = () => model && download(toBinarySTL(model.base, model.qr), `wifi-qr-${slug()}.stl`);
+$('dlAll').onclick = () => model && download(toBinarySTL(model.base, model.qr, model.frameSoup, model.textSoup), `wifi-qr-${slug()}.stl`);
 $('reset').onclick = () => { P = { ...DEFAULTS }; syncUI(); update(); };
 
 resize(); syncUI(); rebuild();
