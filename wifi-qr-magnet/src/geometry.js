@@ -351,7 +351,8 @@ function boxSoup(x0, y0, z0, x1, y1, z1) {
 export function magnetCenters(p) {
   if (!p.magnet) return [];
   const dx = p.magSpacingX / 2, dy = p.magSpacingY / 2;
-  if (p.magCount === 1) return [[0, 0]];
+  const ox = p.magOffX || 0, oy = p.magOffY || 0;
+  if (p.magCount === 1) return [[ox, oy]];
   if (p.magCount === 2) return [[-dx, 0], [dx, 0]];
   return [[-dx, -dy], [dx, -dy], [dx, dy], [-dx, dy]];
 }
@@ -389,7 +390,16 @@ export function autoLayout(p) {
   const q = { ...p, nfcX: 0, nfcY: 0 };
   if (vertical) q.nfcY = nfcShiftToEdge(q, -1, 'y'); else q.nfcX = nfcShiftToEdge(q, 1, 'x');
   const pos = placeQR(q, vertical ? 'top' : 'left', nfcBlock(q));
-  return { ...pos, nfcX: q.nfcX, nfcY: q.nfcY };  // pos.ok === false → Platte zu klein
+  const res = { ...pos, nfcX: q.nfcX, nfcY: q.nfcY, magOffX: 0, magOffY: 0 };
+  // Magnet nicht unter den NFC-Tag legen (Metall stört NFC): einzelnen Magneten unter den QR-Code verschieben
+  if (p.magnet && +p.magCount === 1) {
+    const r = p.magDiameter / 2 + p.magTolerance + 1, poly = outline(p, 0);
+    const near = (x, y) => Math.hypot(Math.max(Math.abs(x - q.nfcX) - (p.nfcShape === 'round' ? p.nfcDiameter : p.nfcWidth) / 2, 0), Math.max(Math.abs(y - q.nfcY) - (p.nfcShape === 'round' ? p.nfcDiameter : p.nfcHeight) / 2, 0)) < r + 2;
+    const fits = (x, y) => Array.from({ length: 16 }, (_, i) => [x + r * Math.cos(i * 0.3927), y + r * Math.sin(i * 0.3927)]).every(c => pointInPoly(c, poly));
+    const cands = [[pos.qrX, pos.qrY], [pos.qrX / 2, pos.qrY / 2], [-q.nfcX, -q.nfcY], [-q.nfcX / 2, -q.nfcY / 2]];
+    if (near(0, 0)) { const c = cands.find(([x, y]) => fits(x, y) && !near(x, y)); if (c) { res.magOffX = Math.round(c[0] * 100) / 100; res.magOffY = Math.round(c[1] * 100) / 100; } }
+  }
+  return res;  // pos.ok === false → Platte zu klein
 }
 
 /** Kleinste Platte (gleiches Seitenverhältnis), bei der der QR-Code mindestens targetMs große Module bekommt. */
