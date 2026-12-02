@@ -296,6 +296,32 @@ export function magnetCenters(p) {
   return [[-dx, -dy], [dx, -dy], [dx, dy], [-dx, dy]];
 }
 
+/** Generisches „Kontaktlos“-Symbol (Punkt + 3 Wellen), Größe = Breite in mm. Der offizielle NFC-N-Mark ist eine geschützte Marke und wird nicht verwendet. */
+function contactlessSymbol(size) {
+  const shapes = [];
+  const t = size * 0.11;               // Strichstärke
+  const gap = size * 0.07;             // Abstand zwischen den Wellen
+  const dotR = t * 0.95;
+  const r0 = dotR + gap + t;           // Radius (Außenkante) der ersten Welle
+  const half = (Math.PI * 50) / 180;   // Öffnungswinkel ±50°
+  const circ = (cx, cy, r) => { const sh = new THREE.Shape(); sh.absarc(cx, cy, r, 0, Math.PI * 2, false); return sh; };
+  shapes.push(circ(0, 0, dotR));
+  for (let k = 0; k < 3; k++) {
+    const ro = r0 + k * (t + gap), ri = ro - t, N = 24;
+    const sh = new THREE.Shape();
+    for (let i = 0; i <= N; i++) { const a = -half + (2 * half * i) / N; const x = ro * Math.cos(a), y = ro * Math.sin(a); i ? sh.lineTo(x, y) : sh.moveTo(x, y); }
+    for (let i = N; i >= 0; i--) { const a = -half + (2 * half * i) / N; sh.lineTo(ri * Math.cos(a), ri * Math.sin(a)); }
+    sh.closePath();
+    shapes.push(sh);
+  }
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const sh of shapes) for (const q of sh.getPoints(8)) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); }
+  const k = size / (x1 - x0);
+  // auf gewünschte Breite skalieren
+  const scaled = shapes.map(sh => { const n = new THREE.Shape(sh.getPoints(8).map(q => new THREE.Vector2(q.x * k, q.y * k))); return n; });
+  return { shapes: scaled, w: (x1 - x0) * k, h: (y1 - y0) * k, cx: ((x0 + x1) / 2) * k, cy: ((y0 + y1) / 2) * k };
+}
+
 export function build(p) {
   const warnings = [];
   const text = wifiString(p);
@@ -435,13 +461,24 @@ export function build(p) {
     g.translate(x - t.cx, y - t.cy, baseT);
     textParts.push(soupFromGeometry(g));
   }
+  // NFC-Symbol über dem Tag
+  let symBox = null;
+  if (p.nfc && p.nfcSymbol && nfcBox) {
+    const sym = contactlessSymbol(p.nfcSymSize);
+    const sx = (nfcBox.x0 + nfcBox.x1) / 2, sy = (nfcBox.y0 + nfcBox.y1) / 2;
+    if (!outer05.length || !inRect(outer05, sx, sy, sym.w, sym.h)) warnings.push('NFC-Symbol ragt über den Rand der Platte.');
+    const g = new THREE.ExtrudeGeometry(sym.shapes, { depth: p.textHeight, bevelEnabled: false, curveSegments: 6 });
+    g.translate(sx - sym.cx, sy - sym.cy, baseT);
+    textParts.push(soupFromGeometry(g));
+    symBox = { x0: sx - sym.w / 2, x1: sx + sym.w / 2, y0: sy - sym.h / 2, y1: sy + sym.h / 2 };
+  }
   // Überlappungen zwischen den Blöcken
   const U = (...bs) => ({ x0: Math.min(...bs.map(b => b.x0)), x1: Math.max(...bs.map(b => b.x1)), y0: Math.min(...bs.map(b => b.y0)), y1: Math.max(...bs.map(b => b.y1)) });
   const R = (x, y, w, h) => ({ x0: x - w / 2, x1: x + w / 2, y0: y - h / 2, y1: y + h / 2 });
   const blocks = [];
   if (ctx.head) blocks.push(['Überschrift', R(ctx.head.x, ctx.head.y, ctx.head.w, ctx.head.h)]);
   blocks.push(['QR-Block', U(R(qx, qy, 2 * hs, 2 * hs), ...(ctx.tq ? [R(grp.capX, grp.capY, ctx.tq.w, ctx.tq.h)] : []))]);
-  if (nfcBox) blocks.push(['NFC-Block', U(nfcBox, ...(ctx.tn ? [R((nfcBox.x0 + nfcBox.x1) / 2, nfcBox.y0 - p.textGap - ctx.tn.h / 2, ctx.tn.w, ctx.tn.h)] : []))]);
+  if (nfcBox) blocks.push(['NFC-Block', U(nfcBox, ...(symBox ? [symBox] : []), ...(ctx.tn ? [R((nfcBox.x0 + nfcBox.x1) / 2, nfcBox.y0 - p.textGap - ctx.tn.h / 2, ctx.tn.w, ctx.tn.h)] : []))]);
   for (let a = 0; a < blocks.length; a++) for (let b = a + 1; b < blocks.length; b++) {
     const A = blocks[a][1], B = blocks[b][1];
     if (A.x0 < B.x1 && A.x1 > B.x0 && A.y0 < B.y1 && A.y1 > B.y0) warnings.push(`${blocks[a][0]} und ${blocks[b][0]} überlappen sich.`);
