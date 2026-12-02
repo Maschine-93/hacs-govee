@@ -181,36 +181,75 @@ export function build(p) {
     warnings.push('QR-Code ragt über den Rand – Modulgröße verkleinern, Form vergrößern oder Randabstand senken.');
   if (ms < 0.8) warnings.push(`Module sind nur ${ms.toFixed(2)} mm groß – mit 0,4-mm-Düse schwer druckbar/scanbar. Form größer oder weniger Text/ECC „L“ wählen.`);
 
-  // Basis: unten Schicht mit Taschen, oben Vollschicht
+  // Basis: in Scheiben (Slabs) zerlegt, jede Scheibe hat die Löcher, die in ihrem Z-Bereich aktiv sind
   const baseT = p.baseThickness;
+  const holes = []; // {z0, z1, pts:[[x,y]], kind}
+  const inner = outline(p, 0.8);
+  const insideAll = pts => pts.every(pt => pointInPoly(pt, inner));
+  const circlePts = (cx, cy, r, n = 48) => Array.from({ length: n }, (_, i) => [cx + r * Math.cos((i / n) * Math.PI * 2), cy + r * Math.sin((i / n) * Math.PI * 2)]);
+
+  // Magnettaschen (offen auf der Rückseite)
   const mags = magnetCenters(p);
   const pocketD = Math.min(p.magDepth, Math.max(baseT - 0.4, 0));
   if (p.magnet && p.magDepth > baseT - 0.4) warnings.push('Magnettasche zu tief für die Basisdicke – wurde begrenzt (min. 0,4 mm Deckschicht).');
-
-  const shape = new THREE.Shape(outline(p, 0).map(([x, y]) => new THREE.Vector2(x, y)));
-  const inner = outline(p, 0.8);
-  const rad = (p.magDiameter + p.magTolerance) / 2;
+  const magRad = (p.magDiameter + p.magTolerance) / 2;
+  let magOk = true;
   for (const [cx, cy] of mags) {
-    const path = new THREE.Path();
-    path.absarc(cx, cy, rad, 0, Math.PI * 2, true);
-    shape.holes.push(path);
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2;
-      if (!pointInPoly([cx + rad * Math.cos(a), cy + rad * Math.sin(a)], inner)) {
-        warnings.push('Eine Magnettasche liegt zu nah am Rand oder außerhalb der Form.'); break;
-      }
+    const pts = circlePts(cx, cy, magRad);
+    holes.push({ z0: 0, z1: pocketD, pts });
+    if (!insideAll(pts)) magOk = false;
+  }
+  if (!magOk) warnings.push('Eine Magnettasche liegt zu nah am Rand oder außerhalb der Form.');
+
+  // NFC-Tag: Mulde hinten (offen) oder eingebetteter Hohlraum mit Druckpause
+  let nfc = null, nfcSoup = new Float32Array(0);
+  if (p.nfc) {
+    const tol = p.nfcTolerance;
+    let local;
+    if (p.nfcShape === 'round') local = circlePts(0, 0, (p.nfcDiameter + tol) / 2, 64);
+    else {
+      const w = p.nfcWidth + tol, h = p.nfcHeight + tol;
+      const r = Math.min(p.nfcRadius, Math.min(w, h) / 2);
+      local = outline({ type: 'rrect', width: w, height: h, radii: [r, r, r, r] }, 0);
     }
+    const ang = (+p.nfcRot * Math.PI) / 180, ca = Math.cos(ang), sa = Math.sin(ang);
+    const pts = local.map(([x, y]) => [x * ca - y * sa + p.nfcX, x * sa + y * ca + p.nfcY]);
+    const t = p.nfcThickness + 0.2; // etwas Luft in der Dicke
+    let z0, z1;
+    if (p.nfcMode === 'back') {
+      z0 = 0; z1 = Math.min(t, Math.max(baseT - 0.4, 0));
+      if (t > baseT - 0.4) warnings.push('NFC-Mulde zu tief für die Basisdicke – begrenzt (min. 0,4 mm Rest). Basis dicker machen.');
+    } else {
+      z0 = p.nfcFloor; z1 = z0 + t;
+      if (baseT - z1 < 0.4) warnings.push(`Über dem NFC-Hohlraum bleiben nur ${(baseT - z1).toFixed(2)} mm. Basisdicke erhöhen (mind. Boden + Tag + 0,4 mm = ${(z1 + 0.4).toFixed(1)} mm).`);
+    }
+    if (z1 > z0) holes.push({ z0, z1, pts });
+    if (!insideAll(pts)) warnings.push('Der NFC-Tag liegt zu nah am Rand oder außerhalb der Form.');
+    if (mags.some(([cx, cy]) => pts.some(([x, y]) => Math.hypot(x - cx, y - cy) < magRad + 2)))
+      warnings.push('NFC-Tag und Magnet liegen übereinander/direkt daneben. Metall stört NFC – Position verschieben oder Ferrit-Tag verwenden.');
+    nfc = { z0, z1, mode: p.nfcMode };
+    // Geisterkörper für die Vorschau
+    const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]);
+    const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y))), { depth: Math.max(z1 - z0, 0.1), bevelEnabled: false });
+    nfcSoup = soupFromGeometry(g, z0);
+    void xs; void ys;
   }
 
+  const zs = [...new Set([0, baseT, ...holes.flatMap(h => [h.z0, h.z1]).filter(z => z > 0 && z < baseT)])].sort((a, b) => a - b);
   const parts = [];
-  if (mags.length && pocketD > 0) {
-    const low = new THREE.ExtrudeGeometry(shape, { depth: pocketD, bevelEnabled: false, curveSegments: 24 });
-    const high = new THREE.ExtrudeGeometry(new THREE.Shape(outline(p, 0).map(([x, y]) => new THREE.Vector2(x, y))),
-      { depth: baseT - pocketD, bevelEnabled: false });
-    parts.push(soupFromGeometry(low), soupFromGeometry(high, pocketD));
-  } else {
-    const g = new THREE.ExtrudeGeometry(shape, { depth: baseT, bevelEnabled: false });
-    parts.push(soupFromGeometry(g));
+  for (let i = 0; i < zs.length - 1; i++) {
+    const a = zs[i], b = zs[i + 1];
+    if (b - a < 1e-6) continue;
+    const shape = new THREE.Shape(outline(p, 0).map(([x, y]) => new THREE.Vector2(x, y)));
+    for (const h of holes) {
+      if (h.z0 <= a + 1e-6 && h.z1 >= b - 1e-6) {
+        const path = new THREE.Path();
+        h.pts.forEach(([x, y], k) => (k ? path.lineTo(x, y) : path.moveTo(x, y)));
+        path.closePath();
+        shape.holes.push(path);
+      }
+    }
+    parts.push(soupFromGeometry(new THREE.ExtrudeGeometry(shape, { depth: b - a, bevelEnabled: false }), a));
   }
   const base = concat(parts);
 
@@ -234,7 +273,7 @@ export function build(p) {
     boxSoup(c0 * ms - off, off - (r1 + 1) * ms, baseT, (c1 + 1) * ms - off, off - r0 * ms, baseT + p.qrHeight));
   const qrSoup = concat(qrParts);
 
-  return { base, qr: qrSoup, info: { n: qr.n, ms, auto, total, text, modules: boxes.length }, warnings };
+  return { base, qr: qrSoup, nfcSoup, nfc, info: { n: qr.n, ms, auto, total, text, modules: boxes.length }, warnings };
 }
 
 /* ---------- Export ---------- */

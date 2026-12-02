@@ -8,6 +8,8 @@ const DEFAULTS = {
   radiusAll: 8, perCorner: false, rTR: 8, rTL: 8, rBL: 8, rBR: 8,
   baseThickness: 3, qrHeight: 0.8, margin: 3, quiet: 2, autoSize: true, moduleSize: 1.0,
   magnet: true, magCount: 1, magDiameter: 10, magTolerance: 0.2, magDepth: 2.2, magSpacingX: 30, magSpacingY: 30,
+  nfc: false, nfcMode: 'back', nfcShape: 'round', nfcDiameter: 25, nfcWidth: 38, nfcHeight: 22, nfcRadius: 2, nfcRot: 0,
+  nfcThickness: 0.6, nfcTolerance: 0.3, nfcFloor: 0.8, nfcX: 0, nfcY: 0, xray: false,
   baseColor: '#f4f4f4', qrColor: '#111111',
 };
 const PRESETS = {
@@ -61,6 +63,22 @@ const fields = [
     ['magDepth', 'num', 'Taschentiefe (mm)', 0.5, 8, 0.1, p => p.magnet],
     ['magSpacingX', 'num', 'Abstand horizontal (mm)', 5, 120, 1, p => p.magnet && +p.magCount > 1],
     ['magSpacingY', 'num', 'Abstand vertikal (mm)', 5, 120, 1, p => p.magnet && +p.magCount === 4],
+  ]],
+  ['NFC-Tag', [
+    ['nfc', 'bool', 'NFC-Tag vorsehen'],
+    ['nfcMode', ['back', 'embedded'], 'Einbau', { back: 'Mulde auf der Rückseite (aufkleben)', embedded: 'Eingedruckt (Druckpause, Tag einlegen)' }, p => p.nfc],
+    ['nfcShape', ['round', 'rect'], 'Tag-Form', { round: 'Rund', rect: 'Rechteckig' }, p => p.nfc],
+    ['nfcDiameter', 'num', 'Durchmesser (mm)', 10, 60, 0.5, p => p.nfc && p.nfcShape === 'round'],
+    ['nfcWidth', 'num', 'Breite (mm)', 10, 90, 0.5, p => p.nfc && p.nfcShape === 'rect'],
+    ['nfcHeight', 'num', 'Höhe (mm)', 10, 60, 0.5, p => p.nfc && p.nfcShape === 'rect'],
+    ['nfcRadius', 'num', 'Eckenradius Tag (mm)', 0, 10, 0.5, p => p.nfc && p.nfcShape === 'rect'],
+    ['nfcRot', ['0', '90'], 'Drehung', { 0: '0°', 90: '90°' }, p => p.nfc && p.nfcShape === 'rect'],
+    ['nfcThickness', 'num', 'Tag-Dicke inkl. Kleber (mm)', 0.2, 3, 0.05, p => p.nfc],
+    ['nfcTolerance', 'num', 'Spiel (mm)', 0, 1, 0.05, p => p.nfc],
+    ['nfcFloor', 'num', 'Bodenschicht unter Tag (mm)', 0.4, 4, 0.1, p => p.nfc && p.nfcMode === 'embedded'],
+    ['nfcX', 'num', 'Position X (mm)', -75, 75, 0.5, p => p.nfc],
+    ['nfcY', 'num', 'Position Y (mm)', -75, 75, 0.5, p => p.nfc],
+    ['xray', 'bool', 'Innenansicht (Basis transparent)', p => p.nfc],
   ]],
   ['Farben (Vorschau & 3MF)', [
     ['baseColor', 'color', 'Basis'],
@@ -125,7 +143,7 @@ for (const [title, list] of fields) {
       const opts = kind; const names = f[3]; showFn = f[4];
       input = el('select');
       opts.forEach(o => input.append(el('option', { value: o }, names ? names[o] : o)));
-      input.onchange = () => { P[key] = key === 'magCount' ? +input.value : input.value; update(); syncUI(); };
+      input.onchange = () => { P[key] = key === 'magCount' || key === 'nfcRot' ? +input.value : input.value; update(); syncUI(); };
       row.append(el('span', {}, label), input);
     }
     rows.push({ key, kind, input, row, showFn });
@@ -194,9 +212,14 @@ function rebuild() {
   }
   meshes.forEach(m => { scene.remove(m); m.geometry.dispose(); m.material.dispose(); });
   meshes = [makeMesh(model.base, P.baseColor), makeMesh(model.qr, P.qrColor)];
+  if (P.nfc && P.xray) {
+    meshes[0].material.transparent = true; meshes[0].material.opacity = 0.35; meshes[0].material.depthWrite = false;
+    meshes.push(makeMesh(model.nfcSoup, '#18c5d8'));
+  } else if (P.nfc && P.nfcMode === 'back') meshes.push(makeMesh(model.nfcSoup, '#18c5d8'));
   meshes.forEach(m => scene.add(m));
   const i = model.info;
   info.innerHTML = `QR: ${i.n}×${i.n} Module · Modulgröße <b>${i.ms.toFixed(2)} mm</b> · QR-Fläche ${i.total.toFixed(1)} mm · ${i.modules} Quader`;
+  if (model.nfc && model.nfc.mode === 'embedded') info.innerHTML += `<br>NFC: Druck <b>bei Z = ${model.nfc.z1.toFixed(2)} mm pausieren</b> (Hohlraum ${model.nfc.z0.toFixed(2)}–${model.nfc.z1.toFixed(2)} mm), Tag einlegen, fortsetzen.`;
   warn.style.display = model.warnings.length ? 'block' : 'none';
   warn.innerHTML = model.warnings.map(w => '⚠ ' + w).join('<br>');
   if (firstFit) { frame(); firstFit = false; }
