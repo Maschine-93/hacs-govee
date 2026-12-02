@@ -213,11 +213,20 @@ export function shiftToEdge(p, dir, axis = 'x') {
 /** Zulässiger Y-Bereich der QR-Gruppe (Mittelpunkt) bei x und Größe hs. */
 function feasibleY(p, hs, ctx, x, quick = false) {
   const ys = ctx.poly.map(q => q[1]);
+  const lo0 = Math.min(...ys) - 5, hi0 = Math.max(...ys) + 5;
+  const ok = y => qrOk({ ...p, qrX: x, qrY: y }, hs, ctx);
+  const step = 0.5;
   let first = null, last = null;
-  for (let y = Math.min(...ys) - 5; y <= Math.max(...ys) + 5; y += quick ? 0.5 : 0.25) {
-    if (qrOk({ ...p, qrX: x, qrY: y }, hs, ctx)) { if (first === null) first = y; last = y; if (quick) break; }
+  for (let y = lo0; y <= hi0; y += step) {
+    if (ok(y)) { if (first === null) first = y; last = y; if (quick) break; }
   }
-  return first === null ? null : { lo: first, hi: last };
+  if (first === null || quick) return first === null ? null : { lo: first, hi: last };
+  // Grenzen auf 0,05 mm verfeinern
+  for (let d = step / 2; d >= 0.05; d /= 2) {
+    if (ok(first - d)) first -= d;
+    if (ok(last + d)) last += d;
+  }
+  return { lo: first, hi: last };
 }
 
 /**
@@ -234,13 +243,13 @@ export function placeQR(p, mode, obstacle = null) {
   let ms = p.moduleSize;
   if (p.autoSize) {
     let lo = 0.05, hi = Math.min(5, fitModuleSize({ ...p, qrX: 0, qrY: 0 }, n, { ...ctx, tq: null, limitTop: Infinity, obstacle: null }) + 0.01);
-    if (!exist(hsOf(lo))) return { qrX: 0, qrY: 0, ms: 0.05 };
-    for (let k = 0; k < 20; k++) { const mid = (lo + hi) / 2; if (exist(hsOf(mid))) lo = mid; else hi = mid; }
+    if (!exist(hsOf(lo))) return obstacle ? { ...placeQR(p, mode, null), ok: false } : { qrX: 0, qrY: 0, ms: 0.05, ok: false };
+    for (let k = 0; k < 13; k++) { const mid = (lo + hi) / 2; if (exist(hsOf(mid))) lo = mid; else hi = mid; }
     ms = Math.floor(lo * 100) / 100;
   }
   const hs = hsOf(ms);
   const feas = xsAll.map(x => ({ x, r: feasibleY(p, hs, ctx, x) })).filter(f => f.r);
-  if (!feas.length) return { qrX: 0, qrY: 0, ms: 0.05 };
+  if (!feas.length) return obstacle ? { ...placeQR(p, mode, null), ok: false } : { qrX: 0, qrY: 0, ms: 0.05, ok: false };
   const round = v => Math.round(v * 100) / 100;
   const byX = (a, b) => a.x - b.x;
   let pick;
@@ -380,17 +389,17 @@ export function autoLayout(p) {
   const q = { ...p, nfcX: 0, nfcY: 0 };
   if (vertical) q.nfcY = nfcShiftToEdge(q, -1, 'y'); else q.nfcX = nfcShiftToEdge(q, 1, 'x');
   const pos = placeQR(q, vertical ? 'top' : 'left', nfcBlock(q));
-  return { ...pos, nfcX: q.nfcX, nfcY: q.nfcY };
+  return { ...pos, nfcX: q.nfcX, nfcY: q.nfcY };  // pos.ok === false → Platte zu klein
 }
 
 /** Kleinste Platte (gleiches Seitenverhältnis), bei der der QR-Code mindestens targetMs große Module bekommt. */
 export function fitPlateSize(p, targetMs = 1.0, maxSide = 220) {
   const ratio = p.height / p.width;
-  const msAt = w => autoLayout({ ...p, width: w, height: p.type === 'circle' ? w : w * ratio, layoutAuto: true }).ms;
+  const msAt = w => { const l = autoLayout({ ...p, width: w, height: p.type === 'circle' ? w : w * ratio, layoutAuto: true }); return l.ok === false ? 0 : l.ms; };
   let lo = p.width, hi = Math.min(maxSide, Math.max(p.width, p.height || p.width) * 3);
   if (msAt(lo) >= targetMs) return { width: p.width, height: p.height, ms: msAt(lo) };
   if (msAt(hi) < targetMs) return null;
-  for (let i = 0; i < 9; i++) { const mid = (lo + hi) / 2; if (msAt(mid) >= targetMs) hi = mid; else lo = mid; }
+  while (hi - lo > 1) { const mid = (lo + hi) / 2; if (msAt(mid) >= targetMs) hi = mid; else lo = mid; }
   const w = Math.ceil(hi);
   return { width: w, height: p.type === 'circle' ? w : Math.round(w * ratio), ms: msAt(w) };
 }
@@ -399,6 +408,7 @@ export function build(p) {
   const layout = p.layoutAuto ? autoLayout(p) : null;
   if (layout) p = { ...p, ...layout };
   const warnings = [];
+  if (layout && layout.ok === false) warnings.push('Platte zu klein: QR-Code, NFC-Block und Texte passen nicht überschneidungsfrei drauf. Unter „Form & Größe“ auf „Platte passend vergrößern“ klicken oder Elemente abschalten.');
   const text = wifiString(p);
   const qr = makeQR(text, p.ecc);
   const ctx = context(p, warnings);
@@ -561,7 +571,7 @@ export function build(p) {
   }
   const textSoup = concat(textParts);
 
-  return { base, qr: qrSoup, frameSoup, textSoup, nfcSoup, nfc, info: { n: qr.n, ms, auto, total, text, modules: boxes.length, layout: { qrX: p.qrX, qrY: p.qrY, nfcX: p.nfcX, nfcY: p.nfcY } }, warnings };
+  return { base, qr: qrSoup, frameSoup, textSoup, nfcSoup, nfc, info: { layoutOk: !layout || layout.ok !== false, n: qr.n, ms, auto, total, text, modules: boxes.length, layout: { qrX: p.qrX, qrY: p.qrY, nfcX: p.nfcX, nfcY: p.nfcY } }, warnings };
 }
 
 /* ---------- Export ---------- */

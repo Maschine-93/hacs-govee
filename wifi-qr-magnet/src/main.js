@@ -4,7 +4,7 @@ import { build, placeQR, fitPlateSize, nfcShiftToEdge, nfcBlock, toBinarySTL, to
 import { FONTS, setCustomFont, customName } from './fonts.js';
 
 const DEFAULTS = {
-  showSsid: false, showPass: false, wSize: 3.5, wFont: 'interBold', layoutAuto: true, ssid: 'Mein-WLAN', password: 'geheimes-passwort', enc: 'WPA', hidden: false, ecc: 'M',
+  showSsid: false, showPass: false, wSize: 3.5, wFont: 'interBold', layoutAuto: true, fitAuto: true, ssid: 'Mein-WLAN', password: 'geheimes-passwort', enc: 'WPA', hidden: false, ecc: 'M',
   type: 'rrect', width: 60, height: 60, exponent: 4,
   radiusAll: 8, perCorner: false, rTR: 8, rTL: 8, rBL: 8, rBR: 8,
   baseThickness: 3, qrHeight: 0.8, margin: 3, quiet: 2, autoSize: true, moduleSize: 1.0, qrX: 0, qrY: 0,
@@ -65,6 +65,7 @@ const SECTIONS = [
       ['height', 'num', 'Höhe (mm)', 20, 220, 1, p => p.type !== 'circle'],
       ['baseThickness', 'num', 'Dicke der Platte (mm)', 1, 10, 0.1],
       ['fitPlate', 'btns', '', [['Platte passend vergrößern (QR-Module ≥ 1 mm)', p => { const r = fitPlateSize(qOf(p), 1.0); if (!r) return 'Passt auch bei 220 mm nicht – weniger Text/Symbol'; Object.assign(p, { width: r.width, height: r.height }); return r.width === p.width && r.ms ? `Größe: ${r.width} × ${r.height} mm` : null; }]], null],
+      ['fitAuto', 'bool', 'Platte automatisch vergrößern, wenn nichts passt', null, p => p.layoutAuto],
       ['exponent', 'num', 'Exponent (2 = Oval, hoch = eckig)', 2, 12, 0.1, p => p.type === 'superellipse'],
       ['-', 'sub', 'Ecken', p => p.type === 'rrect'],
       ['radiusAll', 'num', 'Eckenradius (mm, 0 = eckig)', 0, 40, 0.5, p => p.type === 'rrect' && !p.perCorner],
@@ -425,13 +426,22 @@ function qOf(p) {
 }
 let bedKey = '';
 let lastLayout = null;
+let growing = false;
 function rebuild() {
   try { localStorage.setItem('wqm', JSON.stringify({ ...P, xray: false })); } catch {}
   const q = qOf(P);
   const warn = $('warn'), info = $('info');
   try {
     model = build(q);
+    if (P.fitAuto && P.layoutAuto && P.autoSize && !growing && (!model.info.layoutOk || model.info.ms < 0.8)) {
+      const r = fitPlateSize(q, 1.0);
+      if (r && r.width > P.width) {
+        growing = true; Object.assign(P, { width: r.width, height: r.height }); syncUI(); updateSummaries();
+        model = build(qOf(P)); growing = false;
+      }
+    }
   } catch (e) {
+    growing = false;
     warn.textContent = 'Fehler: ' + e.message; warn.style.display = 'block';
     return;
   }
