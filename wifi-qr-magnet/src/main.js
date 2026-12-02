@@ -27,63 +27,78 @@ try { Object.assign(P, JSON.parse(localStorage.getItem('wqm') || '{}')); } catch
 
 /* ---------- UI ---------- */
 const $ = id => document.getElementById(id);
-const fields = [
-  ['Zugangsdaten', [
-    ['ssid', 'text', 'Netzwerkname (SSID)'],
-    ['password', 'text', 'Passwort'],
-    ['enc', ['WPA', 'WEP', 'nopass'], 'Verschlüsselung', { WPA: 'WPA/WPA2/WPA3', WEP: 'WEP', nopass: 'Offen' }],
-    ['hidden', 'bool', 'Verstecktes Netzwerk'],
-    ['ecc', ['L', 'M', 'Q', 'H'], 'Fehlerkorrektur', { L: 'L – kleinstes QR', M: 'M – Standard', Q: 'Q', H: 'H – robust, größer' }],
-  ]],
-  ['Form', [
-    ['type', ['rrect', 'ellipse', 'circle', 'superellipse'], 'Grundform', { rrect: 'Rechteck (Ecken einstellbar)', ellipse: 'Oval', circle: 'Kreis', superellipse: 'Superellipse' }],
-    ['width', 'num', 'Breite / Durchmesser (mm)', 20, 150, 1],
-    ['height', 'num', 'Höhe (mm)', 20, 150, 1, p => p.type === 'rrect' || p.type === 'ellipse' || p.type === 'superellipse'],
-    ['exponent', 'num', 'Exponent (2 = Oval, hoch = eckig)', 2, 12, 0.1, p => p.type === 'superellipse'],
-    ['radiusAll', 'num', 'Eckenradius (mm, 0 = eckig)', 0, 40, 0.5, p => p.type === 'rrect' && !p.perCorner],
-    ['perCorner', 'bool', 'Ecken einzeln einstellen', p => p.type === 'rrect'],
-    ['rTL', 'num', 'Radius oben links', 0, 40, 0.5, p => p.type === 'rrect' && p.perCorner],
-    ['rTR', 'num', 'Radius oben rechts', 0, 40, 0.5, p => p.type === 'rrect' && p.perCorner],
-    ['rBL', 'num', 'Radius unten links', 0, 40, 0.5, p => p.type === 'rrect' && p.perCorner],
-    ['rBR', 'num', 'Radius unten rechts', 0, 40, 0.5, p => p.type === 'rrect' && p.perCorner],
-  ]],
-  ['Dicke & QR', [
-    ['baseThickness', 'num', 'Basisdicke (mm)', 1, 10, 0.1],
-    ['qrHeight', 'num', 'QR-Höhe (mm)', 0.2, 3, 0.1],
-    ['margin', 'num', 'Randabstand QR (mm)', 0, 15, 0.5],
-    ['quiet', 'num', 'Ruhezone (Module)', 1, 6, 1],
-    ['autoSize', 'bool', 'QR automatisch maximal groß'],
-    ['moduleSize', 'num', 'Modulgröße manuell (mm)', 0.4, 3, 0.05, p => !p.autoSize],
-  ]],
-  ['Magnet', [
-    ['magnet', 'bool', 'Magnettasche auf der Rückseite'],
-    ['magCount', ['1', '2', '4'], 'Anzahl', { 1: '1 (Mitte)', 2: '2 (nebeneinander)', 4: '4 (Ecken)' }, p => p.magnet],
-    ['magDiameter', 'num', 'Magnet-Durchmesser (mm)', 3, 30, 0.5, p => p.magnet],
-    ['magTolerance', 'num', 'Spiel (mm)', 0, 1, 0.05, p => p.magnet],
-    ['magDepth', 'num', 'Taschentiefe (mm)', 0.5, 8, 0.1, p => p.magnet],
-    ['magSpacingX', 'num', 'Abstand horizontal (mm)', 5, 120, 1, p => p.magnet && +p.magCount > 1],
-    ['magSpacingY', 'num', 'Abstand vertikal (mm)', 5, 120, 1, p => p.magnet && +p.magCount === 4],
-  ]],
-  ['NFC-Tag', [
-    ['nfc', 'bool', 'NFC-Tag vorsehen'],
-    ['nfcMode', ['back', 'embedded'], 'Einbau', { back: 'Mulde auf der Rückseite (aufkleben)', embedded: 'Eingedruckt (Druckpause, Tag einlegen)' }, p => p.nfc],
-    ['nfcShape', ['round', 'rect'], 'Tag-Form', { round: 'Rund', rect: 'Rechteckig' }, p => p.nfc],
-    ['nfcDiameter', 'num', 'Durchmesser (mm)', 10, 60, 0.5, p => p.nfc && p.nfcShape === 'round'],
-    ['nfcWidth', 'num', 'Breite (mm)', 10, 90, 0.5, p => p.nfc && p.nfcShape === 'rect'],
-    ['nfcHeight', 'num', 'Höhe (mm)', 10, 60, 0.5, p => p.nfc && p.nfcShape === 'rect'],
-    ['nfcRadius', 'num', 'Eckenradius Tag (mm)', 0, 10, 0.5, p => p.nfc && p.nfcShape === 'rect'],
-    ['nfcRot', ['0', '90'], 'Drehung', { 0: '0°', 90: '90°' }, p => p.nfc && p.nfcShape === 'rect'],
-    ['nfcThickness', 'num', 'Tag-Dicke inkl. Kleber (mm)', 0.2, 3, 0.05, p => p.nfc],
-    ['nfcTolerance', 'num', 'Spiel (mm)', 0, 1, 0.05, p => p.nfc],
-    ['nfcFloor', 'num', 'Bodenschicht unter Tag (mm)', 0.4, 4, 0.1, p => p.nfc && p.nfcMode === 'embedded'],
-    ['nfcX', 'num', 'Position X (mm)', -75, 75, 0.5, p => p.nfc],
-    ['nfcY', 'num', 'Position Y (mm)', -75, 75, 0.5, p => p.nfc],
-    ['xray', 'bool', 'Innenansicht (Basis transparent)', p => p.nfc],
-  ]],
-  ['Farben (Vorschau & 3MF)', [
-    ['baseColor', 'color', 'Basis'],
-    ['qrColor', 'color', 'QR-Module'],
-  ]],
+// Abschnitte: Titel, Farbpunkt, optionaler Ein/Aus-Schalter (toggle), Kurzinfo (sum), Zeilen.
+// Zeilen: [key, kind, label, ...] oder ['-', 'sub', 'Zwischenüberschrift']
+const SECTIONS = [
+  { id: 'wifi', title: 'WLAN-Zugang', color: '#3b82f6', open: true,
+    sum: p => `${p.ssid || '–'} · ${{ WPA: 'WPA', WEP: 'WEP', nopass: 'offen' }[p.enc]}`,
+    rows: [
+      ['ssid', 'text', 'Netzwerkname (SSID)'],
+      ['password', 'text', 'Passwort', null, p => p.enc !== 'nopass'],
+      ['enc', ['WPA', 'WEP', 'nopass'], 'Verschlüsselung', { WPA: 'WPA/WPA2/WPA3', WEP: 'WEP', nopass: 'Offen (kein Passwort)' }],
+      ['hidden', 'bool', 'Verstecktes Netzwerk'],
+    ] },
+  { id: 'shape', title: 'Form & Größe', color: '#f59e0b', open: true,
+    sum: p => `${{ rrect: 'Rechteck', ellipse: 'Oval', circle: 'Kreis', superellipse: 'Superellipse' }[p.type]} · ${p.width}${p.type === 'circle' ? '' : '×' + p.height} mm · ${p.baseThickness} mm dick`,
+    rows: [
+      ['type', ['rrect', 'ellipse', 'circle', 'superellipse'], 'Grundform', { rrect: 'Rechteck (Ecken einstellbar)', ellipse: 'Oval', circle: 'Kreis', superellipse: 'Superellipse' }],
+      ['width', 'num', 'Breite / Durchmesser (mm)', 20, 150, 1],
+      ['height', 'num', 'Höhe (mm)', 20, 150, 1, p => p.type !== 'circle'],
+      ['baseThickness', 'num', 'Dicke der Platte (mm)', 1, 10, 0.1],
+      ['exponent', 'num', 'Exponent (2 = Oval, hoch = eckig)', 2, 12, 0.1, p => p.type === 'superellipse'],
+      ['-', 'sub', 'Ecken', p => p.type === 'rrect'],
+      ['radiusAll', 'num', 'Eckenradius (mm, 0 = eckig)', 0, 40, 0.5, p => p.type === 'rrect' && !p.perCorner],
+      ['perCorner', 'bool', 'Ecken einzeln einstellen', p => p.type === 'rrect'],
+      ['rTL', 'num', 'oben links', 0, 40, 0.5, p => p.type === 'rrect' && p.perCorner],
+      ['rTR', 'num', 'oben rechts', 0, 40, 0.5, p => p.type === 'rrect' && p.perCorner],
+      ['rBL', 'num', 'unten links', 0, 40, 0.5, p => p.type === 'rrect' && p.perCorner],
+      ['rBR', 'num', 'unten rechts', 0, 40, 0.5, p => p.type === 'rrect' && p.perCorner],
+    ] },
+  { id: 'qr', title: 'QR-Code', color: '#111827', open: false,
+    sum: p => `Korrektur ${p.ecc} · ${p.autoSize ? 'automatisch groß' : p.moduleSize + ' mm Module'} · ${p.qrHeight} mm hoch`,
+    rows: [
+      ['qrHeight', 'num', 'Höhe der Module (mm)', 0.2, 3, 0.1],
+      ['margin', 'num', 'Abstand zum Rand (mm)', 0, 15, 0.5],
+      ['quiet', 'num', 'Ruhezone (Module)', 1, 6, 1],
+      ['autoSize', 'bool', 'QR automatisch maximal groß'],
+      ['moduleSize', 'num', 'Modulgröße manuell (mm)', 0.4, 3, 0.05, p => !p.autoSize],
+      ['ecc', ['L', 'M', 'Q', 'H'], 'Fehlerkorrektur', { L: 'L – kleinstes QR', M: 'M – Standard', Q: 'Q', H: 'H – robust, größer' }],
+    ] },
+  { id: 'magnet', title: 'Magnet', color: '#ef4444', toggle: 'magnet', open: false,
+    sum: p => p.magnet ? `${p.magCount}× Ø${p.magDiameter} mm, ${p.magDepth} mm tief` : 'aus',
+    rows: [
+      ['magCount', ['1', '2', '4'], 'Anzahl', { 1: '1 (Mitte)', 2: '2 (nebeneinander)', 4: '4 (Ecken)' }],
+      ['magDiameter', 'num', 'Durchmesser (mm)', 3, 30, 0.5],
+      ['magDepth', 'num', 'Tiefe der Tasche (mm)', 0.5, 8, 0.1],
+      ['magTolerance', 'num', 'Spiel (mm)', 0, 1, 0.05],
+      ['magSpacingX', 'num', 'Abstand horizontal (mm)', 5, 120, 1, p => +p.magCount > 1],
+      ['magSpacingY', 'num', 'Abstand vertikal (mm)', 5, 120, 1, p => +p.magCount === 4],
+    ] },
+  { id: 'nfc', title: 'NFC-Tag', color: '#14b8a6', toggle: 'nfc', open: false,
+    sum: p => p.nfc ? `${p.nfcMode === 'back' ? 'Mulde hinten' : 'eingedruckt'} · ${p.nfcShape === 'round' ? 'Ø' + p.nfcDiameter : p.nfcWidth + '×' + p.nfcHeight} mm` : 'aus',
+    rows: [
+      ['nfcMode', ['back', 'embedded'], 'Einbau', { back: 'Mulde auf der Rückseite (aufkleben)', embedded: 'Eingedruckt (Druckpause, Tag einlegen)' }],
+      ['-', 'sub', 'Größe des Tags'],
+      ['nfcShape', ['round', 'rect'], 'Form', { round: 'Rund', rect: 'Rechteckig' }],
+      ['nfcDiameter', 'num', 'Durchmesser (mm)', 10, 60, 0.5, p => p.nfcShape === 'round'],
+      ['nfcWidth', 'num', 'Breite (mm)', 10, 90, 0.5, p => p.nfcShape === 'rect'],
+      ['nfcHeight', 'num', 'Höhe (mm)', 10, 60, 0.5, p => p.nfcShape === 'rect'],
+      ['nfcRadius', 'num', 'Eckenradius (mm)', 0, 10, 0.5, p => p.nfcShape === 'rect'],
+      ['nfcRot', ['0', '90'], 'Drehung', { 0: '0°', 90: '90°' }, p => p.nfcShape === 'rect'],
+      ['nfcThickness', 'num', 'Dicke inkl. Kleber (mm)', 0.2, 3, 0.05],
+      ['nfcTolerance', 'num', 'Spiel (mm)', 0, 1, 0.05],
+      ['nfcFloor', 'num', 'Bodenschicht unter dem Tag (mm)', 0.4, 4, 0.1, p => p.nfcMode === 'embedded'],
+      ['-', 'sub', 'Position auf der Platte'],
+      ['nfcX', 'num', 'X – links/rechts (mm)', -75, 75, 0.5],
+      ['nfcY', 'num', 'Y – unten/oben (mm)', -75, 75, 0.5],
+      ['xray', 'bool', 'Innenansicht (Platte transparent)'],
+    ] },
+  { id: 'colors', title: 'Farben', color: 'conic-gradient(#f4f4f4 0 50%, #111 0)', open: false,
+    sum: () => 'für Vorschau und 3MF',
+    rows: [
+      ['baseColor', 'color', 'Platte'],
+      ['qrColor', 'color', 'QR-Module'],
+    ] },
 ];
 
 function el(tag, attrs = {}, ...kids) {
@@ -94,37 +109,67 @@ function el(tag, attrs = {}, ...kids) {
 }
 
 const rows = [];
+const cards = [];
 const form = $('form');
+const afterChange = () => { update(); syncUI(); };
 
-// Voreinstellungen
+// Schnellstart
 const presetBar = el('div', { class: 'presets' });
 for (const name of Object.keys(PRESETS)) {
   const b = el('button', { type: 'button' }, name);
   b.onclick = () => {
     const pr = PRESETS[name];
     Object.assign(P, pr);
-    if (pr.radiusAll !== undefined) { P.rTL = P.rTR = P.rBL = P.rBR = pr.radiusAll; }
-    syncUI(); update();
+    if (pr.radiusAll !== undefined) P.rTL = P.rTR = P.rBL = P.rBR = pr.radiusAll;
+    afterChange();
   };
   presetBar.append(b);
 }
-form.append(el('h2', {}, 'Voreinstellungen'), presetBar);
+form.append(el('div', { class: 'card quick' }, el('div', { class: 'head static' }, el('span', { class: 't' }, 'Schnellstart – Form wählen')), el('div', { class: 'body' }, presetBar)));
 
-for (const [title, list] of fields) {
-  const sec = el('section', {}, el('h2', {}, title));
-  for (const f of list) {
+for (const s of SECTIONS) {
+  const card = el('section', { class: 'card' + (s.open ? ' open' : '') });
+  card.style.setProperty('--c', s.color);
+  const head = el('div', { class: 'head', role: 'button', tabindex: '0', 'aria-expanded': String(!!s.open) });
+  const dot = el('span', { class: 'dot' });
+  const t = el('span', { class: 't' }, s.title);
+  const sum = el('span', { class: 'sum' });
+  const chev = el('span', { class: 'chev', 'aria-hidden': 'true' }, '›');
+  head.append(dot, el('span', { class: 'tt' }, t, sum));
+  let sw = null;
+  if (s.toggle) {
+    sw = el('input', { type: 'checkbox', class: 'switch', 'aria-label': s.title + ' aktivieren' });
+    sw.onclick = e => e.stopPropagation();
+    sw.onchange = () => { P[s.toggle] = sw.checked; if (sw.checked) card.classList.add('open'); afterChange(); };
+    head.append(sw);
+  }
+  head.append(chev);
+  const toggleOpen = () => { const o = card.classList.toggle('open'); head.setAttribute('aria-expanded', String(o)); };
+  head.onclick = toggleOpen;
+  head.onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === head) { e.preventDefault(); toggleOpen(); } };
+  const body = el('div', { class: 'body' });
+  if (s.toggle) body.append(el('div', { class: 'offnote' }, `${s.title} ist ausgeschaltet – oben rechts aktivieren.`));
+  const inner = el('div', { class: 'fields' });
+  body.append(inner);
+
+  for (const f of s.rows) {
     const [key, kind, label] = f;
+    if (kind === 'sub') {
+      const r = el('h3', {}, label);
+      rows.push({ key, kind, input: null, row: r, showFn: f[3] });
+      inner.append(r); continue;
+    }
     const row = el('label', { class: 'row' });
-    let input;
-    let showFn = null;
+    let input, showFn = null;
     if (kind === 'text') {
+      showFn = f[4];
       input = el('input', { type: 'text', autocomplete: 'off', spellcheck: 'false' });
       input.oninput = () => { P[key] = input.value; update(); };
       row.append(el('span', {}, label), input);
     } else if (kind === 'bool') {
       showFn = f[3];
       input = el('input', { type: 'checkbox' });
-      input.onchange = () => { P[key] = input.checked; if (key === 'perCorner' && !input.checked) P.rTL = P.rTR = P.rBL = P.rBR = P.radiusAll; update(); syncUI(); };
+      input.onchange = () => { P[key] = input.checked; if (key === 'perCorner' && !input.checked) P.rTL = P.rTR = P.rBL = P.rBR = P.radiusAll; afterChange(); };
       row.classList.add('check'); row.append(input, el('span', {}, label));
     } else if (kind === 'color') {
       input = el('input', { type: 'color' });
@@ -139,25 +184,31 @@ for (const [title, list] of fields) {
       rng.oninput = () => set(rng.value);
       input = { num, rng };
       row.append(el('span', {}, label), el('div', { class: 'pair' }, rng, num));
-    } else { // select
-      const opts = kind; const names = f[3]; showFn = f[4];
+    } else {
+      const names = f[3]; showFn = f[4];
       input = el('select');
-      opts.forEach(o => input.append(el('option', { value: o }, names ? names[o] : o)));
-      input.onchange = () => { P[key] = key === 'magCount' || key === 'nfcRot' ? +input.value : input.value; update(); syncUI(); };
+      kind.forEach(o => input.append(el('option', { value: o }, names ? names[o] : o)));
+      input.onchange = () => { P[key] = key === 'magCount' || key === 'nfcRot' ? +input.value : input.value; afterChange(); };
       row.append(el('span', {}, label), input);
     }
     rows.push({ key, kind, input, row, showFn });
-    sec.append(row);
+    inner.append(row);
   }
-  form.append(sec);
+  card.append(head, body);
+  cards.push({ s, card, sum, sw });
+  form.append(card);
 }
 
 function syncUI() {
   for (const { key, kind, input, row, showFn } of rows) {
     if (kind === 'num') { input.num.value = P[key]; input.rng.value = P[key]; }
     else if (kind === 'bool') input.checked = !!P[key];
-    else input.value = P[key];
+    else if (kind !== 'sub') input.value = P[key];
     row.style.display = !showFn || showFn(P) ? '' : 'none';
+  }
+  for (const { s, card, sum, sw } of cards) {
+    sum.textContent = s.sum(P);
+    if (sw) { sw.checked = !!P[s.toggle]; card.classList.toggle('off', !P[s.toggle]); }
   }
 }
 
