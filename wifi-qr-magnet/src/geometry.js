@@ -115,6 +115,19 @@ export function fitModuleSize(p, n) {
   return Math.floor(lo * 100) / 100;
 }
 
+/** Schiebt das QR bei gleichbleibender (maximaler) Größe so weit wie möglich nach links (-1) oder rechts (+1). */
+export function shiftToEdge(p, dir) {
+  const n = makeQR(wifiString(p), p.ecc).n;
+  const ms = p.autoSize ? fitModuleSize({ ...p, qrX: 0 }, n) : p.moduleSize;
+  const poly = outline(p, p.margin);
+  const hs = ((n + 2 * p.quiet) * ms) / 2;
+  const fits = x => corners({ qrX: x, qrY: p.qrY || 0 }, hs).every(c => pointInPoly(c, poly));
+  if (!poly.length || !fits(0)) return 0;
+  let lo = 0, hi = p.width;
+  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; }
+  return dir * Math.floor(lo * 100) / 100;
+}
+
 /* ---------- Dreiecks-Suppen (Float32Array, 9 Werte pro Dreieck) ---------- */
 
 function soupFromGeometry(g, dz = 0) {

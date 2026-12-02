@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { build, toBinarySTL, to3MF } from './geometry.js';
+import { build, shiftToEdge, toBinarySTL, to3MF } from './geometry.js';
 
 const DEFAULTS = {
   ssid: 'Mein-WLAN', password: 'geheimes-passwort', enc: 'WPA', hidden: false, ecc: 'M',
@@ -60,7 +60,7 @@ const SECTIONS = [
       ['-', 'sub', 'Position auf der Platte'],
       ['qrX', 'num', 'Verschieben links ◂ ▸ rechts (mm)', -75, 75, 0.5],
       ['qrY', 'num', 'Verschieben unten ▾ ▴ oben (mm)', -75, 75, 0.5],
-      ['qrCenter', 'btns', '', [['◂ Links', p => { p.qrX = -Math.max(0, (p.type === 'circle' ? p.width : p.width) / 4); }], ['Mitte', p => { p.qrX = 0; p.qrY = 0; }], ['Rechts ▸', p => { p.qrX = Math.max(0, p.width / 4); }]]],
+      ['qrCenter', 'btns', '', [['◂ Links (max. Größe)', p => { p.qrX = shiftToEdge(qOf(p), -1); }], ['Mitte', p => { p.qrX = 0; p.qrY = 0; }], ['Rechts (max. Größe) ▸', p => { p.qrX = shiftToEdge(qOf(p), 1); }]]],
       ['-', 'sub', 'Größe & Aufbau'],
       ['qrHeight', 'num', 'Höhe der Module (mm)', 0.2, 3, 0.1],
       ['margin', 'num', 'Abstand zum Rand (mm)', 0, 15, 0.5],
@@ -261,10 +261,14 @@ function update() {
   clearTimeout(timer);
   timer = setTimeout(rebuild, 60);
 }
+function qOf(p) {
+  const q = { ...p, radii: [p.rTR, p.rTL, p.rBL, p.rBR], magCount: +p.magCount };
+  if (!p.perCorner) q.radii = [p.radiusAll, p.radiusAll, p.radiusAll, p.radiusAll];
+  return q;
+}
 function rebuild() {
   try { localStorage.setItem('wqm', JSON.stringify(P)); } catch {}
-  const q = { ...P, radii: [P.rTR, P.rTL, P.rBL, P.rBR], magCount: +P.magCount };
-  if (!P.perCorner) q.radii = [P.radiusAll, P.radiusAll, P.radiusAll, P.radiusAll];
+  const q = qOf(P);
   const warn = $('warn'), info = $('info');
   try {
     model = build(q);
