@@ -182,6 +182,45 @@ export function shiftToEdge(p, dir, axis = 'x') {
   return dir * Math.floor(lo * 100) / 100;
 }
 
+/** Zulässiger Y-Bereich der QR-Gruppe (Mittelpunkt) bei x und Größe hs. */
+function feasibleY(p, hs, ctx, x) {
+  const ys = ctx.poly.map(q => q[1]);
+  let first = null, last = null;
+  for (let y = Math.min(...ys) - 5; y <= Math.max(...ys) + 5; y += 0.25) {
+    if (qrOk({ ...p, qrX: x, qrY: y }, hs, ctx)) { if (first === null) first = y; last = y; }
+  }
+  return first === null ? null : { lo: first, hi: last };
+}
+
+/**
+ * Platziert die QR-Gruppe in maximaler Größe (über alle Positionen, also auch unterhalb der Überschrift)
+ * mode: 'center' | 'left' | 'right' | 'top' | 'bottom'  →  { qrX, qrY }
+ */
+export function placeQR(p, mode) {
+  const n = makeQR(wifiString(p), p.ecc).n;
+  const ctx = context(p);
+  const hsOf = ms => ((n + 2 * p.quiet) * ms) / 2 + frameExtra(p);
+  let ms = p.moduleSize;
+  if (p.autoSize) {
+    let lo = 0.05, hi = Math.min(5, fitModuleSize({ ...p, qrX: 0, qrY: 0 }, n, { ...ctx, tq: null, limitTop: Infinity }) + 0.01);
+    if (!feasibleY(p, hsOf(lo), ctx, 0)) return { qrX: 0, qrY: 0 };
+    for (let k = 0; k < 22; k++) { const mid = (lo + hi) / 2; if (feasibleY(p, hsOf(mid), ctx, 0)) lo = mid; else hi = mid; }
+    ms = Math.floor(lo * 100) / 100;
+  }
+  const hs = hsOf(ms);
+  const r = feasibleY(p, hs, ctx, 0);
+  if (!r) return { qrX: 0, qrY: 0 };
+  const round = v => Math.round(v * 100) / 100;
+  if (mode === 'top') return { qrX: 0, qrY: round(r.hi) };
+  if (mode === 'bottom') return { qrX: 0, qrY: round(r.lo) };
+  const y0 = (r.lo + r.hi) / 2;
+  if (mode === 'center') return { qrX: 0, qrY: round(y0) };
+  const dir = mode === 'left' ? -1 : 1;
+  let lo = 0, hi = p.width;
+  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (qrOk({ ...p, qrX: dir * mid, qrY: y0 }, hs, ctx)) lo = mid; else hi = mid; }
+  return { qrX: round(dir * lo - dir * 0.005), qrY: round(y0) };
+}
+
 /** NFC-Tag (+Text darunter) seitlich bis an den Rand schieben. */
 export function nfcShiftToEdge(p, dir) {
   const ctx = context(p);

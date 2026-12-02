@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { build, shiftToEdge, nfcShiftToEdge, toBinarySTL, to3MF } from './geometry.js';
+import { build, placeQR, nfcShiftToEdge, toBinarySTL, to3MF } from './geometry.js';
 import { FONTS, setCustomFont, customName } from './fonts.js';
 
 const DEFAULTS = {
@@ -68,8 +68,8 @@ const SECTIONS = [
       ['-', 'sub', 'Position auf der Platte (QR + Rahmen + Text zusammen)'],
       ['qrX', 'num', 'Verschieben links ◂ ▸ rechts (mm)', -75, 75, 0.5],
       ['qrY', 'num', 'Verschieben unten ▾ ▴ oben (mm)', -75, 75, 0.5],
-      ['qrCenter', 'btns', '', [['◂ Links (max. Größe)', p => { p.qrX = shiftToEdge(qOf(p), -1); }], ['Mitte', p => { p.qrX = 0; p.qrY = 0; }], ['Rechts (max. Größe) ▸', p => { p.qrX = shiftToEdge(qOf(p), 1); }]]],
-      ['qrCenterY', 'btns', '', [['▴ Oben (max. Größe)', p => { p.qrY = shiftToEdge(qOf(p), 1, 'y'); }], ['▾ Unten (max. Größe)', p => { p.qrY = shiftToEdge(qOf(p), -1, 'y'); }]]],
+      ['qrCenter', 'btns', '', [['◂ Links (max. Größe)', p => Object.assign(p, placeQR(qOf(p), 'left'))], ['Mitte', p => Object.assign(p, placeQR(qOf(p), 'center'))], ['Rechts (max. Größe) ▸', p => Object.assign(p, placeQR(qOf(p), 'right'))]], null],
+      ['qrCenterY', 'btns', '', [['▴ Oben (max. Größe)', p => Object.assign(p, placeQR(qOf(p), 'top'))], ['▾ Unten (max. Größe)', p => Object.assign(p, placeQR(qOf(p), 'bottom'))]], null],
       ['-', 'sub', 'Größe & Aufbau'],
       ['qrHeight', 'num', 'Höhe der Module (mm)', 0.2, 3, 0.1],
       ['margin', 'num', 'Abstand zum Rand (mm)', 0, 15, 0.5],
