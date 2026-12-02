@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { build, placeQR, fitPlateSize, nfcShiftToEdge, nfcBlock, toBinarySTL, to3MF } from './geometry.js';
+import { zipSync } from 'fflate';
 import { FONTS, setCustomFont, customName } from './fonts.js';
 
 const DEFAULTS = {
@@ -479,7 +480,16 @@ $('btnBed').onclick = () => { const [bw, bh] = BEDS[P.bed] || [P.width, P.height
 $('btnBack').onclick = () => { const d = Math.max(P.width, P.height || P.width); controls.target.set(0, 0, 0); camera.position.set(0, d * 0.5, -d * 2.2); };
 
 /* ---------- Downloads ---------- */
-function download(blob, name) {
+async function download(blob, name) {
+  // Im Artifact-Viewer sind normale Downloads gesperrt: dort über die Download-Funktion, als ZIP (STL/3MF sind dort nicht erlaubt)
+  try {
+    const dl = window.claude && (await window.claude.use('downloads'));
+    if (dl) {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      await dl.save({ filename: name.replace(/\.[^.]+$/, '') + '.zip', data: zipSync({ [name]: bytes }) });
+      return;
+    }
+  } catch (e) { if (e && e.code === 'declined') return; }
   const a = el('a', { href: URL.createObjectURL(blob), download: name });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
