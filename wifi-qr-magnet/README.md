@@ -13,3 +13,7 @@ node build.mjs        # erzeugt dist/index.html (eine einzige Datei)
 - QR wird automatisch maximal groß in die Form eingepasst (inkl. Randabstand)
 - Magnettasche auf der Rückseite (1/2/4 Stück, Durchmesser, Spiel, Tiefe)
 - Export: 3MF (Basis + QR als getrennte Körper mit Farben) oder STL
+
+## Lizenz
+
+MIT, siehe [LICENSE](LICENSE). Verwendete Bibliotheken und Schriften: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
