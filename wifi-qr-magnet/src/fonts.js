@@ -26,7 +26,10 @@ const cache = {};
 let custom = null;
 export let customName = '';
 
+let fv = 0;
+export const fontVersion = () => fv;
 export function setCustomFont(buffer, name) {
+  fv++;
   custom = opentype.parse(buffer);
   customName = name;
 }
