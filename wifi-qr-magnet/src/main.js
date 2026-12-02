@@ -17,6 +17,7 @@ const DEFAULTS = {
   qText: '', qSize: 4.5, qFont: 'interBold',
   nText: '', nSize: 4.5, nFont: 'interBold',
   frameColor: '#111111', textColor: '#111111',
+  bed: 'x1', bedSurface: 'textured',
   baseColor: '#f4f4f4', qrColor: '#111111',
 };
 const PRESETS = {
@@ -37,6 +38,8 @@ try { Object.assign(P, JSON.parse(localStorage.getItem('wqm') || '{}')); } catch
 const $ = id => document.getElementById(id);
 // Abschnitte: Titel, Farbpunkt, optionaler Ein/Aus-Schalter (toggle), Kurzinfo (sum), Zeilen.
 // Zeilen: [key, kind, label, ...] oder ['-', 'sub', 'Zwischenüberschrift']
+const BED_NAMES = { x1: 'X1 / P1 / A1 · 256 × 256 mm', a1mini: 'A1 mini · 180 × 180 mm', h2d: 'H2D · 350 × 320 mm', none: 'keine' };
+const SURF_NAMES = { textured: 'Textured PEI (dunkel)', smooth: 'Smooth PEI (hell)', cool: 'Cool Plate (hell, glatt)' };
 const FONT_NAMES = Object.fromEntries(Object.entries(FONTS).map(([k, v]) => [k, v.name]));
 const SECTIONS = [
   { id: 'wifi', title: 'WLAN-Zugang', color: '#3b82f6', open: true,
@@ -144,12 +147,16 @@ const SECTIONS = [
       ['xray', 'bool', 'Innenansicht (Platte transparent)'],
     ] },
   { id: 'colors', title: 'Farben', color: 'conic-gradient(#f4f4f4 0 50%, #111 0)', open: false,
-    sum: () => 'für Vorschau und 3MF',
+    sum: p => `Druckplatte: ${BED_NAMES[p.bed] || '–'}`,
     rows: [
+      ['-', 'sub', 'Farben (Vorschau & 3MF)'],
       ['baseColor', 'color', 'Platte'],
       ['qrColor', 'color', 'QR-Module'],
       ['frameColor', 'color', 'Rahmen'],
       ['textColor', 'color', 'Text'],
+      ['-', 'sub', 'Druckplatte (nur Vorschau)'],
+      ['bed', ['x1', 'a1mini', 'h2d', 'none'], 'Bambu-Lab-Modell', BED_NAMES],
+      ['bedSurface', ['textured', 'smooth', 'cool'], 'Oberfläche', SURF_NAMES, p => p.bed !== 'none'],
     ] },
 ];
 
@@ -306,16 +313,52 @@ function syncUI() {
 const canvas = $('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: false });
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 2000);
+const camera = new THREE.PerspectiveCamera(35, 1, 1, 3000);
 camera.up.set(0, 0, 1);
 camera.position.set(0, -90, 110);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
-scene.add(new THREE.HemisphereLight(0xffffff, 0x666677, 1.1));
-const dl = new THREE.DirectionalLight(0xffffff, 1.6); dl.position.set(40, -60, 120); scene.add(dl);
-const dl2 = new THREE.DirectionalLight(0xffffff, 0.6); dl2.position.set(-60, 40, -80); scene.add(dl2);
-const grid = new THREE.GridHelper(300, 30, 0x888888, 0xcccccc); grid.rotation.x = Math.PI / 2; grid.position.z = -0.01;
-grid.material.opacity = 0.25; grid.material.transparent = true; scene.add(grid);
+// Neutrales, helles Licht: Weiß bleibt Weiß (keine Tonwertkompression, keine Grautönung)
+scene.background = new THREE.Color('#c3c8cf');
+scene.add(new THREE.AmbientLight(0xffffff, 1.55));
+const dl = new THREE.DirectionalLight(0xffffff, 1.5); dl.position.set(30, -80, 160); scene.add(dl);
+const dl2 = new THREE.DirectionalLight(0xffffff, 0.7); dl2.position.set(-80, 60, 60); scene.add(dl2);
+
+// Bambu-Lab-Druckplatte (Maße: X1/P1/A1 256×256, A1 mini 180×180, H2D 350×320)
+const BEDS = { x1: [256, 256], a1mini: [180, 180], h2d: [350, 320] };
+const SURF = { textured: ['#2f3238', 0.5], smooth: ['#e6e1d2', 0.18], cool: ['#e1e6ec', 0.15] };
+let bedGroup = null;
+function setBed() {
+  if (bedGroup) { scene.remove(bedGroup); bedGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose(); } }); bedGroup = null; }
+  const dims = BEDS[P.bed];
+  if (!dims) return;
+  const [w, h] = dims;
+  const [base, grain] = SURF[P.bedSurface] || SURF.textured;
+  const dark = P.bedSurface === 'textured';
+  const S = 1024, cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const g = cv.getContext('2d');
+  g.fillStyle = base; g.fillRect(0, 0, S, S);
+  const img = g.getImageData(0, 0, S, S), d = img.data;
+  for (let i = 0; i < d.length; i += 4) { const n = (Math.random() - 0.5) * 255 * grain * 0.28; d[i] += n; d[i + 1] += n; d[i + 2] += n; }
+  g.putImageData(img, 0, 0);
+  // feines Raster alle 10 mm, kräftiger alle 50 mm
+  const sx = S / w, sy = S / h;
+  g.lineWidth = 1;
+  for (let x = 0; x <= w; x += 10) { g.strokeStyle = dark ? (x % 50 ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.13)') : (x % 50 ? 'rgba(0,0,0,0.05)' : 'rgba(0,0,0,0.14)'); g.beginPath(); g.moveTo(x * sx, 0); g.lineTo(x * sx, S); g.stroke(); }
+  for (let y = 0; y <= h; y += 10) { g.strokeStyle = dark ? (y % 50 ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.13)') : (y % 50 ? 'rgba(0,0,0,0.05)' : 'rgba(0,0,0,0.14)'); g.beginPath(); g.moveTo(0, y * sy); g.lineTo(S, y * sy); g.stroke(); }
+  g.fillStyle = dark ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.4)';
+  g.font = `600 ${S * 0.028}px system-ui, sans-serif`; g.textAlign = 'center';
+  g.fillText(`${w} × ${h} mm  ·  vorne`, S / 2, S - S * 0.02);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  bedGroup = new THREE.Group();
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, roughness: dark ? 0.85 : 0.45, metalness: 0 }));
+  top.position.z = -0.05;
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 6, h + 6, 2), new THREE.MeshStandardMaterial({ color: '#25282d', roughness: 0.6, metalness: 0.3 }));
+  frame.position.z = -1.7;
+  bedGroup.add(frame, top);
+  scene.add(bedGroup);
+}
 
 let meshes = [];
 function makeMesh(soup, color) {
@@ -362,6 +405,7 @@ function qOf(p) {
   if (!p.perCorner) q.radii = [p.radiusAll, p.radiusAll, p.radiusAll, p.radiusAll];
   return q;
 }
+let bedKey = '';
 function rebuild() {
   try { localStorage.setItem('wqm', JSON.stringify(P)); } catch {}
   const q = qOf(P);
@@ -381,6 +425,7 @@ function rebuild() {
     meshes.push(makeMesh(model.nfcSoup, '#18c5d8'));
   } else if (P.nfc && P.nfcMode === 'back') meshes.push(makeMesh(model.nfcSoup, '#18c5d8'));
   meshes.forEach(m => scene.add(m));
+  if (bedKey !== P.bed + P.bedSurface) { bedKey = P.bed + P.bedSurface; setBed(); }
   const i = model.info;
   info.innerHTML = `QR: ${i.n}×${i.n} Module · Modulgröße <b>${i.ms.toFixed(2)} mm</b> · QR-Fläche ${i.total.toFixed(1)} mm · ${i.modules} Quader`;
   if (model.nfc && model.nfc.mode === 'embedded') info.innerHTML += `<br>NFC: Druck <b>bei Z = ${model.nfc.z1.toFixed(2)} mm pausieren</b> (Hohlraum ${model.nfc.z0.toFixed(2)}–${model.nfc.z1.toFixed(2)} mm), Tag einlegen, fortsetzen.`;
@@ -399,6 +444,7 @@ function frame() {
   camera.position.set(0, -d * 1.5, d * 1.9);
 }
 $('btnFront').onclick = frame;
+$('btnBed').onclick = () => { const [bw, bh] = BEDS[P.bed] || [P.width, P.height || P.width]; const d = Math.max(bw, bh); controls.target.set(0, 0, 0); camera.position.set(0, -d * 1.05, d * 1.25); };
 $('btnBack').onclick = () => { const d = Math.max(P.width, P.height || P.width); controls.target.set(0, 0, 0); camera.position.set(0, d * 0.5, -d * 2.2); };
 
 /* ---------- Downloads ---------- */
